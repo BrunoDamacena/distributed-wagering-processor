@@ -24,7 +24,12 @@ describe('health HTTP contract', () => {
         ConfigModule.forRoot({
           isGlobal: true,
           ignoreEnvFile: true,
-          load: [() => ({ AUTH_TOKEN: 'test-token' })],
+          load: [
+            () => ({
+              AUTH_TOKEN: 'test-token',
+              DATABASE_URL: 'postgresql://test:test@127.0.0.1:1/test',
+            }),
+          ],
         }),
         AuthModule,
         HealthModule,

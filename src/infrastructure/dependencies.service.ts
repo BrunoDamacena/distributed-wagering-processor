@@ -5,25 +5,17 @@ import {
   GetQueueUrlCommand,
   GetQueueAttributesCommand,
 } from '@aws-sdk/client-sqs';
-import { Pool } from 'pg';
+import { MikroORM } from '@mikro-orm/postgresql';
 
 @Injectable()
 export class DependenciesService implements OnApplicationShutdown {
-  private readonly database: Pool;
   private readonly sqs: SQSClient;
   private readonly queues: string[];
 
-  constructor(config: ConfigService) {
-    this.database = new Pool({
-      connectionString: config.getOrThrow<string>('DATABASE_URL'),
-      max: 5,
-      connectionTimeoutMillis: 1500,
-      query_timeout: 1500,
-      statement_timeout: 1500,
-      idleTimeoutMillis: 10000,
-    });
-    // Idle connection errors must not terminate an otherwise live HTTP process.
-    this.database.on('error', () => undefined);
+  constructor(
+    config: ConfigService,
+    private readonly orm: MikroORM,
+  ) {
     this.sqs = new SQSClient({
       region: config.getOrThrow<string>('AWS_REGION'),
       endpoint: config.get<string>('SQS_ENDPOINT'),
@@ -37,7 +29,7 @@ export class DependenciesService implements OnApplicationShutdown {
   }
 
   async checkDatabase(): Promise<void> {
-    await this.database.query('SELECT 1');
+    await this.orm.em.getConnection().execute('SELECT 1');
   }
 
   async checkQueues(): Promise<void> {
@@ -60,8 +52,7 @@ export class DependenciesService implements OnApplicationShutdown {
     );
   }
 
-  async onApplicationShutdown(): Promise<void> {
+  onApplicationShutdown(): void {
     this.sqs.destroy();
-    await this.database.end();
   }
 }

@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current slice implements infrastructure and application foundations. Financial processing and workers are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Persistent financial processing and workers are next.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -81,3 +81,49 @@ curl -i -H 'Authorization: Bearer local-dev-token' http://localhost:3000/auth/ch
 ```
 
 The first request returns 401; the second returns 200 with `{ "authenticated": true }`. This is a local evaluation stub, without login, users, roles, token issuance or provider identity verification. Replace it with external IdP integration for real authentication.
+
+## Database and migrations
+
+MikroORM 7 uses PostgreSQL through one application pool. The API readiness probe uses this same pool. HTTP requests receive isolated ORM request contexts; future queue workers must use their own fork/context. Schema changes and migration execution never run automatically on API startup.
+
+The source configuration factory lives in `src/database/orm-options.ts`; the CLI loads its compiled entry point, `dist/mikro-orm.config.js`. Compile before running migration commands locally:
+
+```bash
+bun run build
+bun run db:migration:pending
+bun run db:migration:create
+# Review generated up/down SQL, then compile the new migration.
+bun run build
+bun run db:migration:up
+bun run db:migration:list
+```
+
+`bun run db:migration:down` reverses the latest migration and can remove data. Use it deliberately against the intended database. `db:migration:check` checks for schema differences. There are no application entities or financial migrations yet; migration generation becomes useful when those mappings exist. Do not generate a placeholder migration.
+
+For an already built Compose API image, use the container's database settings:
+
+```bash
+docker compose exec api bun run db:migration:pending
+docker compose exec api bun run db:migration:up
+docker compose exec api bun run db:migration:list
+```
+
+Generate migration source files locally, then rebuild the image before applying them in Compose. Run migrations once before starting application replicas that depend on a new schema. Migration commands have a 30-second statement/query timeout; application queries use a 1.5-second timeout. Revisit these budgets when financial processing is implemented.
+
+### PostgreSQL integration check
+
+With PostgreSQL running, `DATABASE_URL` points to the database from `.env` (Bun loads it). No SQS dependency is needed for this check:
+
+```bash
+bun run test:integration
+```
+
+The test creates a randomly named schema, applies and reverses a test-only migration, verifies migration tracking and SQL rollback, then drops its own schema. It does not change financial tables. A hard process kill may leave a `setup_test_*` schema requiring manual cleanup. An unreachable database causes a test failure rather than a skipped test.
+
+MikroORM's optional `tinyglobby` fallback is included because Bun 1.3.3 does not support the `fs.globSync({ withFileTypes: true })` path used by default migration discovery. Keep it as a runtime dependency while using this Bun version.
+
+## Financial domain
+
+`src/shared/domain/money.ts` provides exact, immutable decimal money. Wallet and ledger classes live under `src/wallets/domain`; wagering rules and transaction transitions live under `src/wagering/domain`. They do not depend on NestJS or MikroORM. Run their tests with the standard `bun run test` command.
+
+These objects validate in-memory operations and return ledger changes for atomic persistence; they do not provide cross-process locking, durable idempotency or reversal uniqueness. Financial migrations and the transactional application use case are the next slice.
