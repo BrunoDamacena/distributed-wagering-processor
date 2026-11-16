@@ -22,6 +22,9 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
   const nodeEnv = String(env.NODE_ENV ?? 'development');
   if (!['development', 'test', 'production'].includes(nodeEnv))
     throw new Error('Invalid NODE_ENV');
+  if (!/^[A-Za-z0-9._~+/-]+=*$/.test(env.AUTH_TOKEN ?? '')) {
+    throw new Error('AUTH_TOKEN must be a nonempty bearer token');
+  }
   const defaults = {
     AWS_REGION: 'us-east-1',
     SQS_REQUEST_QUEUE_NAME: 'wager-transactions.fifo',

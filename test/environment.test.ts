@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { validateEnvironment } from '../src/config/environment.js';
 
-const valid = { DATABASE_URL: 'postgresql://test:test@localhost:5432/test' };
+const valid = {
+  AUTH_TOKEN: 'test-token',
+  DATABASE_URL: 'postgresql://test:test@localhost:5432/test',
+};
 
 describe('environment validation', () => {
   test('applies local defaults', () => {
@@ -31,4 +34,12 @@ describe('environment validation', () => {
       validateEnvironment({ ...valid, SQS_REQUEST_QUEUE_NAME: 'standard' }),
     ).toThrow('FIFO');
   });
+});
+
+test('requires a nonempty bearer token without exposing its value', () => {
+  for (const AUTH_TOKEN of [undefined, '', 'invalid secret']) {
+    expect(() => validateEnvironment({ ...valid, AUTH_TOKEN })).toThrow(
+      'AUTH_TOKEN must be a nonempty bearer token',
+    );
+  }
 });

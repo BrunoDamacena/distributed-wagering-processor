@@ -1,3 +1,5 @@
+import { ConfigModule } from '@nestjs/config';
+import { AuthModule } from '../src/auth/auth.module.js';
 import 'reflect-metadata';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { INestApplication } from '@nestjs/common';
@@ -17,7 +19,17 @@ describe('health HTTP contract', () => {
     databaseDown = false;
     queuesDown = false;
     probeCount = 0;
-    const module = await Test.createTestingModule({ imports: [HealthModule] })
+    const module = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          ignoreEnvFile: true,
+          load: [() => ({ AUTH_TOKEN: 'test-token' })],
+        }),
+        AuthModule,
+        HealthModule,
+      ],
+    })
       .overrideProvider(DependenciesService)
       .useValue({
         checkDatabase: () => {
@@ -76,6 +88,29 @@ describe('health HTTP contract', () => {
       await request(app.getHttpServer()).get('/health/ready').expect(200);
     });
   }
+
+  test('protects routes by default and accepts the configured bearer token', async () => {
+    await request(app.getHttpServer()).get('/auth/check').expect(401);
+    for (const authorization of [
+      'Bearer wrong',
+      'Basic test-token',
+      'Bearer test-token extra',
+    ]) {
+      const denied = await request(app.getHttpServer())
+        .get('/auth/check')
+        .set('Authorization', authorization)
+        .expect(401);
+      expect(denied.headers['www-authenticate']).toBe('Bearer');
+    }
+    await request(app.getHttpServer())
+      .get('/auth/check')
+      .set('Authorization', 'Bearer test-token')
+      .expect(200, { authenticated: true });
+    await request(app.getHttpServer())
+      .get('/health/live')
+      .set('Authorization', 'Bearer wrong')
+      .expect(200);
+  });
 
   test('returns a safe supplied correlation ID and replaces invalid values', async () => {
     const supplied = await request(app.getHttpServer())

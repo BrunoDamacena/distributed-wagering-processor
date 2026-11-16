@@ -1,3 +1,4 @@
+import { Public } from '../auth/public.decorator.js';
 import { Controller, Get } from '@nestjs/common';
 import {
   HealthCheck,
@@ -6,6 +7,7 @@ import {
 } from '@nestjs/terminus';
 import { DependenciesService } from '../infrastructure/dependencies.service.js';
 
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(

@@ -1,4 +1,7 @@
-import { CanActivate, Injectable, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { BearerTokenGuard } from './bearer-token.guard.js';
+import { AuthController } from './auth.controller.js';
+import { Injectable, Module } from '@nestjs/common';
 
 export const PROVIDER_IDENTITY = Symbol('PROVIDER_IDENTITY');
 export interface ProviderIdentityPort {
@@ -12,20 +15,12 @@ export class DeferredProviderIdentity implements ProviderIdentityPort {
   }
 }
 
-// Explicit extension point for future financial controllers. Does not authenticate.
-// Replace with external IdP verification before exposing financial endpoints.
-@Injectable()
-export class NoopProviderAuthGuard implements CanActivate {
-  canActivate(): boolean {
-    return true;
-  }
-}
-
 @Module({
+  controllers: [AuthController],
   providers: [
-    NoopProviderAuthGuard,
+    { provide: APP_GUARD, useClass: BearerTokenGuard },
     { provide: PROVIDER_IDENTITY, useClass: DeferredProviderIdentity },
   ],
-  exports: [NoopProviderAuthGuard, PROVIDER_IDENTITY],
+  exports: [PROVIDER_IDENTITY],
 })
 export class AuthModule {}

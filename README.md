@@ -2,32 +2,23 @@
 
 NestJS modular monolith. The current slice implements infrastructure and application foundations. Financial processing and workers are next.
 
-Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](ARCHITECTURE.md) tracks the broader architecture.
+Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
 ## Requirements
 
-- Bun 1.3.3 (also pinned in the Dockerfile)
+- Bun 1.3.3 for local checks (the container includes it)
 - Docker Engine with Docker Compose v2
 - Available host ports: 3000, 5432, 4566
 
-## Local development
+## Run the application
 
 ```bash
-cp .env.example .env
-bun install --frozen-lockfile
-bun run infra:up
-bun start
+docker compose up --build -d --wait
 ```
 
-For source changes, run `bun run build:watch` in one terminal and `bun run start:dev` in another. The compiler emits Nest decorator metadata; the runtime watches the emitted JavaScript.
+The default setup starts the API, PostgreSQL, and LocalStack together. LocalStack automatically provisions the request FIFO, its DLQ, and the integration event FIFO. PostgreSQL data persists in a named volume; emulator queues are recreated when LocalStack is replaced.
 
-Dependencies run in Docker; the app runs locally. LocalStack automatically provisions the request FIFO, its DLQ, and the integration event FIFO. PostgreSQL data persists in a named volume; emulator queues are recreated when LocalStack is replaced.
-
-## Run everything in Docker
-
-```bash
-docker compose --profile app up --build -d --wait
-```
+After changing application code, rerun the command above to rebuild the API image.
 
 This uses container DNS and development credentials from Compose; it does not require copying `.env.example`. Set `API_PORT=3001` to change the API host port.
 
@@ -74,7 +65,19 @@ This retains PostgreSQL data. `docker compose down -v` deliberately deletes loca
 
 ## Current limitations
 
-- Authentication is explicitly deferred. `AuthModule` exposes a no-op guard and a provider identity port for external IdP integration; no identity is verified yet.
+- Authentication is explicitly deferred. `AuthModule` enforces a dummy shared bearer token; it does not verify provider identity. The provider identity port remains available for external IdP integration.
 - No wallets, financial migrations, transaction processing, consumers or publishers exist yet.
 - Metrics and graceful worker draining arrive with the processing slice.
 - Compose credentials and loopback bindings are intended for local evaluation.
+
+## Dummy authentication
+
+All endpoints require `Authorization: Bearer <AUTH_TOKEN>` unless marked `@Public()`. Health endpoints remain public. Compose defaults to `local-dev-token`; override `AUTH_TOKEN` in `.env` or your shell. Local execution requires this variable (see `.env.example`). Recreate the API after changing it.
+
+```bash
+docker compose up --build -d --wait
+curl -i http://localhost:3000/auth/check
+curl -i -H 'Authorization: Bearer local-dev-token' http://localhost:3000/auth/check
+```
+
+The first request returns 401; the second returns 200 with `{ "authenticated": true }`. This is a local evaluation stub, without login, users, roles, token issuance or provider identity verification. Replace it with external IdP integration for real authentication.
