@@ -1,3 +1,4 @@
+import { financialSchemas } from './persistence/records.js';
 import { defineConfig } from '@mikro-orm/postgresql';
 import { Migrator } from '@mikro-orm/migrations';
 import { resolve } from 'node:path';
@@ -15,9 +16,7 @@ export function createOrmOptions(
   }
   return defineConfig({
     clientUrl: databaseUrl,
-    // Register persistence schemas explicitly here when financial models are added.
-    entities: [],
-    discovery: { warnWhenNoEntities: false },
+    entities: financialSchemas,
     ensureDatabase: false,
     allowGlobalContext: false,
     debug: false,
@@ -37,7 +36,7 @@ export function createOrmOptions(
       transactional: true,
       allOrNothing: true,
       disableForeignKeys: false,
-      snapshotOnMigrate: false,
+      snapshot: false,
     },
   });
 }

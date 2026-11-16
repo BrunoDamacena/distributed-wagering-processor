@@ -19,12 +19,12 @@
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
     "build:watch": "tsc -p tsconfig.build.json --watch",
-    "db:migration:create": "bun node_modules/@mikro-orm/cli/cli.js migration:create --config dist/mikro-orm.config.js",
+    "db:migration:create": "bun node_modules/@mikro-orm/cli/cli.js migration:create --blank --config dist/mikro-orm.config.js",
     "db:migration:up": "bun node_modules/@mikro-orm/cli/cli.js migration:up --config dist/mikro-orm.config.js",
     "db:migration:down": "bun node_modules/@mikro-orm/cli/cli.js migration:down --config dist/mikro-orm.config.js",
     "db:migration:list": "bun node_modules/@mikro-orm/cli/cli.js migration:list --config dist/mikro-orm.config.js",
     "db:migration:pending": "bun node_modules/@mikro-orm/cli/cli.js migration:pending --config dist/mikro-orm.config.js",
-    "db:migration:check": "bun node_modules/@mikro-orm/cli/cli.js migration:check --config dist/mikro-orm.config.js",
+    "db:migration:check": "bun dist/database/check-migrations.js",
     "test:integration": "bun run build:test && bun test ./.test-build/integration"
   },
   "dependencies": {
