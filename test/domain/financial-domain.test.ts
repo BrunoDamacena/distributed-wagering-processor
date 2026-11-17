@@ -6,8 +6,8 @@ import {
   WagerTransaction,
   type WagerInput,
 } from '../../src/wagering/domain/wager-transaction.js';
+import { TransactionFailureCode } from '../../src/shared/domain/transaction-failure-code.js';
 import {
-  FailureCode,
   LedgerDirection,
   WagerTransactionKind as Kind,
   WagerTransactionStatus as Status,
@@ -104,12 +104,14 @@ describe('Wallet and financial operations', () => {
   test('insufficient funds leaves both aggregates unchanged; rejection is explicit', () => {
     const w = wallet('10');
     const bet = wager();
-    expect(() => apply(w, bet)).toThrow(FailureCode.InsufficientFunds);
+    expect(() => apply(w, bet)).toThrow(
+      TransactionFailureCode.InsufficientFunds,
+    );
     expect(w.balance.toString()).toBe('10.00');
     expect(w.version).toBe(1);
     expect(bet.status).toBe(Status.Pending);
     bet.reject(
-      FailureCode.InsufficientFunds,
+      TransactionFailureCode.InsufficientFunds,
       { balance: w.balance, walletVersion: w.version },
       at,
     );
@@ -146,7 +148,7 @@ describe('Wallet and financial operations', () => {
     apply(w, wager({ id: 'spend', money: money('250') }));
     const rollback = reversal(Kind.Rollback, win);
     expect(() => apply(w, rollback, win)).toThrow(
-      FailureCode.ReversalInsufficientFunds,
+      TransactionFailureCode.ReversalInsufficientFunds,
     );
     expect(w.balance.toString()).toBe('50.00');
     expect(rollback.status).toBe(Status.Pending);
@@ -154,11 +156,14 @@ describe('Wallet and financial operations', () => {
   test('ownership, currency and overflow errors never change a wallet', () => {
     const w = wallet('999999999999999999.99');
     for (const [tx, code] of [
-      [wager({ playerId: 'another' }), FailureCode.PlayerMismatch],
-      [wager({ money: money('1', 'USD') }), FailureCode.CurrencyMismatch],
+      [wager({ playerId: 'another' }), TransactionFailureCode.PlayerMismatch],
+      [
+        wager({ money: money('1', 'USD') }),
+        TransactionFailureCode.CurrencyMismatch,
+      ],
       [
         wager({ kind: Kind.Win, money: money('0.01') }),
-        FailureCode.BalanceLimitExceeded,
+        TransactionFailureCode.BalanceLimitExceeded,
       ],
     ] as const) {
       expect(() => apply(w, tx)).toThrow(code);
@@ -194,10 +199,10 @@ describe('WagerTransaction rules', () => {
     const bet = wager();
     const refund = reversal(Kind.Refund, bet);
     expect(() => refund.ledgerDirectionFor()).toThrow(
-      FailureCode.ReferenceNotFound,
+      TransactionFailureCode.ReferenceNotFound,
     );
     expect(() => refund.ledgerDirectionFor(bet)).toThrow(
-      FailureCode.ReferenceNotProcessed,
+      TransactionFailureCode.ReferenceNotProcessed,
     );
     refund.markPendingReference();
     expect(refund.status).toBe(Status.PendingReference);
@@ -220,11 +225,11 @@ describe('WagerTransaction rules', () => {
     ]) {
       expect(() =>
         reversal(Kind.Refund, bet, changes).ledgerDirectionFor(bet),
-      ).toThrow(FailureCode.ReferenceContextMismatch);
+      ).toThrow(TransactionFailureCode.ReferenceContextMismatch);
     }
     expect(() =>
       reversal(Kind.Refund, bet, { money: money('1') }).ledgerDirectionFor(bet),
-    ).toThrow(FailureCode.ReferenceAmountMismatch);
+    ).toThrow(TransactionFailureCode.ReferenceAmountMismatch);
     const win = wager({
       id: 'win',
       externalTransactionId: 'win',
@@ -232,7 +237,7 @@ describe('WagerTransaction rules', () => {
     });
     apply(w, win);
     expect(() => reversal(Kind.Refund, win).ledgerDirectionFor(win)).toThrow(
-      FailureCode.InvalidReferenceKind,
+      TransactionFailureCode.InvalidReferenceKind,
     );
     const loss = wager({
       id: 'loss',
@@ -242,7 +247,7 @@ describe('WagerTransaction rules', () => {
     apply(w, loss);
     expect(() =>
       reversal(Kind.Rollback, loss).ledgerDirectionFor(loss),
-    ).toThrow(FailureCode.InvalidReferenceKind);
+    ).toThrow(TransactionFailureCode.InvalidReferenceKind);
     expect(
       reversal(Kind.Win, bet, { money: money('90') }).ledgerDirectionFor(bet),
     ).toBe(LedgerDirection.Credit);
@@ -301,15 +306,15 @@ describe('WagerTransaction rules', () => {
       if (terminal === Status.Processed)
         tx.markProcessed(undefined, result, at);
       else if (terminal === Status.Rejected)
-        tx.reject(FailureCode.InsufficientFunds, result, at);
-      else tx.fail(FailureCode.InfrastructureFailure, result, at);
+        tx.reject(TransactionFailureCode.InsufficientFunds, result, at);
+      else tx.fail(TransactionFailureCode.InfrastructureFailure, result, at);
       tx.terminalAt?.setFullYear(2000);
       expect(tx.terminalAt).toEqual(at);
       for (const change of [
         () => tx.markPendingReference(),
         () => tx.markProcessed(undefined, result, at),
-        () => tx.reject(FailureCode.InsufficientFunds, result, at),
-        () => tx.fail(FailureCode.InfrastructureFailure, result, at),
+        () => tx.reject(TransactionFailureCode.InsufficientFunds, result, at),
+        () => tx.fail(TransactionFailureCode.InfrastructureFailure, result, at),
       ]) {
         expect(change).toThrow('INVALID_TRANSACTION_STATE');
       }

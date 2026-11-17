@@ -1,3 +1,4 @@
+import { DomainErrorCode } from '../../shared/domain/domain-error-code.js';
 import { DomainError } from '../../shared/domain/domain-error.js';
 import { Money } from '../../shared/domain/money.js';
 import {
@@ -6,8 +7,8 @@ import {
   copyDate,
 } from '../../shared/domain/validation.js';
 import { WagerTransaction } from '../../wagering/domain/wager-transaction.js';
+import { TransactionFailureCode } from '../../shared/domain/transaction-failure-code.js';
 import {
-  FailureCode,
   LedgerDirection,
   WagerTransactionKind,
 } from '../../wagering/domain/wager-types.js';
@@ -42,7 +43,7 @@ export class Wallet {
     assertIdentifier(input.id);
     assertIdentifier(input.playerId);
     if (input.initialBalance.isNegative())
-      throw new DomainError('NEGATIVE_INITIAL_BALANCE');
+      throw new DomainError(DomainErrorCode.NegativeInitialBalance);
     return new Wallet({
       id: input.id,
       playerId: input.playerId,
@@ -86,10 +87,10 @@ export class Wallet {
     transaction.assertMutable();
     transaction.assertWallet(this);
     if (transaction.kind === WagerTransactionKind.Opening)
-      throw new DomainError('OPENING_REQUIRES_CREATION_FLOW');
+      throw new DomainError(DomainErrorCode.OpeningRequiresCreationFlow);
     const at = copyDate(input.at);
     if (at < this.#state.updatedAt)
-      throw new DomainError('INVALID_TRANSITION_TIME');
+      throw new DomainError(DomainErrorCode.InvalidTransitionTime);
     const direction = transaction.ledgerDirectionFor(input.reference);
     const referenceId = transaction.referenceExternalTransactionId
       ? input.reference?.id
@@ -108,8 +109,8 @@ export class Wallet {
     ) {
       throw new DomainError(
         transaction.kind === WagerTransactionKind.Rollback
-          ? FailureCode.ReversalInsufficientFunds
-          : FailureCode.InsufficientFunds,
+          ? TransactionFailureCode.ReversalInsufficientFunds
+          : TransactionFailureCode.InsufficientFunds,
       );
     }
     let after: Money;
@@ -119,8 +120,11 @@ export class Wallet {
           ? this.balance.subtract(transaction.money)
           : this.balance.add(transaction.money);
     } catch (error) {
-      if (error instanceof DomainError && error.code === 'MONEY_RANGE_EXCEEDED')
-        throw new DomainError(FailureCode.BalanceLimitExceeded);
+      if (
+        error instanceof DomainError &&
+        error.code === DomainErrorCode.MoneyRangeExceeded
+      )
+        throw new DomainError(TransactionFailureCode.BalanceLimitExceeded);
       throw error;
     }
     const version = this.version + 1;

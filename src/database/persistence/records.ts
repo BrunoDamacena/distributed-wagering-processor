@@ -1,6 +1,6 @@
 import { EntitySchema, Type } from '@mikro-orm/core';
+import { TransactionFailureCode } from '../../shared/domain/transaction-failure-code.js';
 import {
-  FailureCode,
   LedgerDirection,
   WagerTransactionKind,
   WagerTransactionStatus,
@@ -55,7 +55,7 @@ export interface WagerRecord {
   referenceExternalTransactionId: string | null;
   referenceTransactionId: string | null;
   status: WagerTransactionStatus;
-  failureCode: FailureCode | null;
+  failureCode: TransactionFailureCode | null;
   resultBalance: string | null;
   resultWalletVersion: number | null;
   processedAt: Date | null;

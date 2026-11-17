@@ -22,8 +22,8 @@ import {
   wagerToRecord,
 } from '../src/database/persistence/domain-mappers.js';
 import { WagerTransaction } from '../src/wagering/domain/wager-transaction.js';
+import { TransactionFailureCode } from '../src/shared/domain/transaction-failure-code.js';
 import {
-  FailureCode,
   LedgerDirection,
   WagerTransactionKind as Kind,
 } from '../src/wagering/domain/wager-types.js';
@@ -175,10 +175,10 @@ describe('financial schema enforcement against real PostgreSQL', () => {
       Kind.Bet,
       '200',
       undefined,
-      FailureCode.InsufficientFunds,
+      TransactionFailureCode.InsufficientFunds,
     );
     expect(loss.result?.balance.toString()).toBe('100.00');
-    expect(rejected.failureCode).toBe(FailureCode.InsufficientFunds);
+    expect(rejected.failureCode).toBe(TransactionFailureCode.InsufficientFunds);
     expect(await f.orm.em.fork().count(LedgerSchema, { walletId: w.id })).toBe(
       1,
     );
@@ -279,7 +279,7 @@ describe('financial schema enforcement against real PostgreSQL', () => {
       Kind.Refund,
       '25',
       bet,
-      FailureCode.ReferenceAmountMismatch,
+      TransactionFailureCode.ReferenceAmountMismatch,
     );
     await f.apply(w.id, Kind.Refund, '25', bet);
     expect(
@@ -611,7 +611,7 @@ describe('financial schema enforcement against real PostgreSQL', () => {
         createdAt: at,
       });
       tx.reject(
-        FailureCode.CurrencyMismatch,
+        TransactionFailureCode.CurrencyMismatch,
         { balance: w.balance, walletVersion: w.version },
         at,
       );

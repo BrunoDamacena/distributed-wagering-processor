@@ -1,3 +1,5 @@
+import { TransactionFailureCode } from './transaction-failure-code.js';
+import { DomainErrorCode } from './domain-error-code.js';
 import { Decimal } from 'decimal.js';
 import { DomainError } from './domain-error.js';
 
@@ -21,7 +23,7 @@ export class Money {
       value.abs().gte(limit) ||
       value.decimalPlaces() > 2
     ) {
-      throw new DomainError('MONEY_RANGE_EXCEEDED');
+      throw new DomainError(DomainErrorCode.MoneyRangeExceeded);
     }
     this.#value = value;
     Object.freeze(this);
@@ -48,10 +50,10 @@ export class Money {
       props.amount.trim() !== props.amount ||
       !pattern.test(props.amount)
     ) {
-      throw new DomainError('INVALID_MONEY');
+      throw new DomainError(DomainErrorCode.InvalidMoney);
     }
     if (typeof props.currency !== 'string' || !currencies.has(props.currency)) {
-      throw new DomainError('INVALID_CURRENCY');
+      throw new DomainError(DomainErrorCode.InvalidCurrency);
     }
     return new Money(new ExactDecimal(props.amount), props.currency);
   }
@@ -92,6 +94,6 @@ export class Money {
   }
   private assertSameCurrency(other: Money): void {
     if (this.currency !== other.currency)
-      throw new DomainError('CURRENCY_MISMATCH');
+      throw new DomainError(TransactionFailureCode.CurrencyMismatch);
   }
 }

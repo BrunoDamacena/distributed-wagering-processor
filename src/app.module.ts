@@ -1,3 +1,4 @@
+import { WalletsModule } from './wallets/wallets.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { validateEnvironment } from './config/environment.js';
@@ -14,6 +15,7 @@ import { RequestLoggingMiddleware } from './observability/request-logging.middle
     }),
     AuthModule,
     HealthModule,
+    WalletsModule,
   ],
 })
 export class AppModule implements NestModule {

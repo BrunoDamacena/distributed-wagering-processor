@@ -1,3 +1,4 @@
+import { DomainErrorCode } from '../../shared/domain/domain-error-code.js';
 import { DomainError } from '../../shared/domain/domain-error.js';
 import { Money } from '../../shared/domain/money.js';
 import {
@@ -37,10 +38,11 @@ export class WalletLedgerEntry {
       state.balanceBefore.isNegative() ||
       state.balanceAfter.isNegative()
     ) {
-      throw new DomainError('INVALID_LEDGER_ENTRY');
+      throw new DomainError(DomainErrorCode.InvalidLedgerEntry);
     }
     const entry = new WalletLedgerEntry(state);
-    if (!entry.isBalanced()) throw new DomainError('UNBALANCED_LEDGER_ENTRY');
+    if (!entry.isBalanced())
+      throw new DomainError(DomainErrorCode.UnbalancedLedgerEntry);
     return entry;
   }
   static rehydrate(state: LedgerEntryState): WalletLedgerEntry {
@@ -75,7 +77,7 @@ export class WalletLedgerEntry {
   }
   isBalanced(): boolean {
     if (!Object.values(LedgerDirection).includes(this.direction))
-      throw new DomainError('INVALID_LEDGER_DIRECTION');
+      throw new DomainError(DomainErrorCode.InvalidLedgerDirection);
     const expected =
       this.direction === LedgerDirection.Credit
         ? this.balanceBefore.add(this.money)

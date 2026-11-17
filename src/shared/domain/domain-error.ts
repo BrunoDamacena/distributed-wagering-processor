@@ -1,6 +1,8 @@
+import type { TransactionFailureCode } from './transaction-failure-code.js';
+import { DomainErrorCode } from './domain-error-code.js';
 export class DomainError extends Error {
   constructor(
-    public readonly code: string,
+    public readonly code: DomainErrorCode | TransactionFailureCode,
     message: string = code,
   ) {
     super(message);
@@ -10,6 +12,6 @@ export class DomainError extends Error {
 
 export class InvalidTransactionStateError extends DomainError {
   constructor() {
-    super('INVALID_TRANSACTION_STATE');
+    super(DomainErrorCode.InvalidTransactionState);
   }
 }

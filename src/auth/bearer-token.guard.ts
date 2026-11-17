@@ -1,9 +1,5 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { InvalidBearerTokenException } from '../common/exceptions/invalid-bearer-token.exception.js';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -45,7 +41,7 @@ export class BearerTokenGuard implements CanActivate {
         .switchToHttp()
         .getResponse<Response>()
         .setHeader('WWW-Authenticate', 'Bearer');
-      throw new UnauthorizedException('Invalid or missing bearer token');
+      throw new InvalidBearerTokenException();
     }
     return true;
   }

@@ -1,3 +1,4 @@
+import { DomainErrorCode } from '../../shared/domain/domain-error-code.js';
 import {
   DomainError,
   InvalidTransactionStateError,
@@ -8,8 +9,8 @@ import {
   assertVersion,
   copyDate,
 } from '../../shared/domain/validation.js';
+import { TransactionFailureCode } from '../../shared/domain/transaction-failure-code.js';
 import {
-  FailureCode,
   LedgerDirection,
   WagerTransactionKind as Kind,
   WagerTransactionStatus as Status,
@@ -37,7 +38,7 @@ export interface TransactionResult {
 export interface WagerTransactionState extends WagerInput {
   readonly status: Status;
   readonly referenceTransactionId?: string;
-  readonly failureCode?: FailureCode;
+  readonly failureCode?: TransactionFailureCode;
   readonly result?: TransactionResult;
   readonly processedAt?: Date;
   readonly terminalAt?: Date;
@@ -63,7 +64,7 @@ export class WagerTransaction {
       (typeof input.idempotencyKey === 'string' &&
         input.idempotencyKey.startsWith('__internal__:'))
     ) {
-      throw new DomainError('RESERVED_INTERNAL_OPERATION');
+      throw new DomainError(DomainErrorCode.ReservedInternalOperation);
     }
     return WagerTransaction.newPending(input);
   }
@@ -98,27 +99,27 @@ export class WagerTransaction {
       input.payloadHash.length !== 64 ||
       !/^[0-9a-f]{64}$/.test(input.payloadHash)
     )
-      throw new DomainError('INVALID_PAYLOAD_HASH');
+      throw new DomainError(DomainErrorCode.InvalidPayloadHash);
     if (!Object.values(Kind).includes(input.kind))
-      throw new DomainError('INVALID_TRANSACTION_KIND');
+      throw new DomainError(DomainErrorCode.InvalidTransactionKind);
     if (
       input.money.isNegative() ||
       (input.kind !== Kind.Loss && !input.money.isPositive())
     )
-      throw new DomainError('INVALID_TRANSACTION_AMOUNT');
+      throw new DomainError(DomainErrorCode.InvalidTransactionAmount);
     if (input.kind !== Kind.Opening) {
       assertIdentifier(input.roundId ?? '');
       assertIdentifier(input.gameId ?? '');
     }
     const required = input.kind === Kind.Refund || input.kind === Kind.Rollback;
     if (required && !input.referenceExternalTransactionId)
-      throw new DomainError('REFERENCE_REQUIRED');
+      throw new DomainError(DomainErrorCode.ReferenceRequired);
     if (input.referenceExternalTransactionId !== undefined) {
       assertIdentifier(input.referenceExternalTransactionId);
       if (![Kind.Win, Kind.Refund, Kind.Rollback].includes(input.kind))
-        throw new DomainError('REFERENCE_NOT_ALLOWED');
+        throw new DomainError(DomainErrorCode.ReferenceNotAllowed);
       if (input.referenceExternalTransactionId === input.externalTransactionId)
-        throw new DomainError('SELF_REFERENCE');
+        throw new DomainError(DomainErrorCode.SelfReference);
     }
     return new WagerTransaction({ ...input, status: Status.Pending });
   }
@@ -207,11 +208,12 @@ export class WagerTransaction {
     playerId: string;
     currency: string;
   }): void {
-    if (wallet.id !== this.walletId) throw new DomainError('WALLET_MISMATCH');
+    if (wallet.id !== this.walletId)
+      throw new DomainError(DomainErrorCode.WalletMismatch);
     if (wallet.playerId !== this.playerId)
-      throw new DomainError(FailureCode.PlayerMismatch);
+      throw new DomainError(TransactionFailureCode.PlayerMismatch);
     if (wallet.currency !== this.money.currency)
-      throw new DomainError(FailureCode.CurrencyMismatch);
+      throw new DomainError(TransactionFailureCode.CurrencyMismatch);
   }
 
   ledgerDirectionFor(
@@ -234,8 +236,10 @@ export class WagerTransaction {
     }
   }
   private validateReference(reference?: WagerTransaction): void {
-    if (!reference) throw new DomainError(FailureCode.ReferenceNotFound);
-    if (reference.id === this.id) throw new DomainError('SELF_REFERENCE');
+    if (!reference)
+      throw new DomainError(TransactionFailureCode.ReferenceNotFound);
+    if (reference.id === this.id)
+      throw new DomainError(DomainErrorCode.SelfReference);
     if (
       reference.externalTransactionId !== this.referenceExternalTransactionId ||
       reference.providerId !== this.providerId ||
@@ -244,23 +248,23 @@ export class WagerTransaction {
       reference.roundId !== this.roundId ||
       reference.money.currency !== this.money.currency
     )
-      throw new DomainError(FailureCode.ReferenceContextMismatch);
+      throw new DomainError(TransactionFailureCode.ReferenceContextMismatch);
     if (reference.status !== Status.Processed)
-      throw new DomainError(FailureCode.ReferenceNotProcessed);
+      throw new DomainError(TransactionFailureCode.ReferenceNotProcessed);
     const allowed =
       this.kind === Kind.Rollback
         ? [Kind.Bet, Kind.Win, Kind.Refund]
         : [Kind.Bet];
     if (!allowed.includes(reference.kind))
-      throw new DomainError(FailureCode.InvalidReferenceKind);
+      throw new DomainError(TransactionFailureCode.InvalidReferenceKind);
     if (this.requiresReference() && !this.money.equals(reference.money))
-      throw new DomainError(FailureCode.ReferenceAmountMismatch);
+      throw new DomainError(TransactionFailureCode.ReferenceAmountMismatch);
   }
 
   markPendingReference(): void {
     this.assertMutable();
     if (!this.referenceExternalTransactionId)
-      throw new DomainError('REFERENCE_REQUIRED');
+      throw new DomainError(DomainErrorCode.ReferenceRequired);
     this.#state = Object.freeze({
       ...this.#state,
       status: Status.PendingReference,
@@ -276,17 +280,25 @@ export class WagerTransaction {
       Boolean(this.referenceExternalTransactionId) !==
       Boolean(referenceTransactionId)
     )
-      throw new DomainError('INVALID_RESOLVED_REFERENCE');
+      throw new DomainError(DomainErrorCode.InvalidResolvedReference);
     if (referenceTransactionId === this.id)
-      throw new DomainError('SELF_REFERENCE');
+      throw new DomainError(DomainErrorCode.SelfReference);
     if (result.balance.currency !== this.money.currency)
-      throw new DomainError(FailureCode.CurrencyMismatch);
+      throw new DomainError(TransactionFailureCode.CurrencyMismatch);
     this.finish(Status.Processed, result, at, { referenceTransactionId });
   }
-  reject(code: FailureCode, result: TransactionResult, at: Date): void {
+  reject(
+    code: TransactionFailureCode,
+    result: TransactionResult,
+    at: Date,
+  ): void {
     this.finish(Status.Rejected, result, at, { failureCode: code });
   }
-  fail(code: FailureCode, result: TransactionResult, at: Date): void {
+  fail(
+    code: TransactionFailureCode,
+    result: TransactionResult,
+    at: Date,
+  ): void {
     this.finish(Status.Failed, result, at, { failureCode: code });
   }
   private finish(
@@ -298,15 +310,15 @@ export class WagerTransaction {
     this.assertMutable();
     assertVersion(result.walletVersion);
     if (result.balance.isNegative())
-      throw new DomainError('NEGATIVE_RESULT_BALANCE');
+      throw new DomainError(DomainErrorCode.NegativeResultBalance);
     const time = copyDate(at);
     if (time < this.#state.createdAt)
-      throw new DomainError('INVALID_TRANSITION_TIME');
+      throw new DomainError(DomainErrorCode.InvalidTransitionTime);
     if (
       status !== Status.Processed &&
-      !Object.values(FailureCode).includes(changes.failureCode!)
+      !Object.values(TransactionFailureCode).includes(changes.failureCode!)
     )
-      throw new DomainError('INVALID_FAILURE_CODE');
+      throw new DomainError(DomainErrorCode.InvalidFailureCode);
     this.#state = Object.freeze({
       ...this.#state,
       ...changes,

@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Persistent financial processing and workers are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation is implemented; wager processing and workers are next.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -66,7 +66,7 @@ This retains PostgreSQL data. `docker compose down -v` deliberately deletes loca
 ## Current limitations
 
 - Authentication is explicitly deferred. `AuthModule` enforces a dummy shared bearer token; it does not verify provider identity. The provider identity port remains available for external IdP integration.
-- Financial migrations and ORM mappings exist; wallet HTTP endpoints, transactional application processing, consumers and publishers are still pending.
+- Financial migrations, mappings and POST /wallets exist; wallet queries, wager processing, consumers and publishers are still pending.
 - Metrics and graceful worker draining arrive with the processing slice.
 - Compose credentials and loopback bindings are intended for local evaluation.
 
@@ -126,7 +126,7 @@ MikroORM's optional `tinyglobby` fallback is included because Bun 1.3.3 does not
 
 `src/shared/domain/money.ts` provides exact, immutable decimal money. Wallet and ledger classes live under `src/wallets/domain`; wagering rules and transaction transitions live under `src/wagering/domain`. They do not depend on NestJS or MikroORM. Run their tests with the standard `bun run test` command.
 
-These objects validate in-memory operations and return ledger changes for atomic persistence; they do not provide cross-process locking, durable idempotency or reversal uniqueness. The transactional application use case and wallet API are the next slice.
+These objects validate in-memory operations and return ledger changes for atomic persistence; they do not provide cross-process locking, durable idempotency or reversal uniqueness. Wallet creation persists those changes atomically; wallet queries and the shared wager-processing use case are the next slices.
 
 ### Financial schema rollout
 
@@ -142,3 +142,41 @@ docker compose exec api bun run db:migration:check
 Migration execution stays explicit. The application database is not changed by integration tests: they create and drop isolated schemas. The financial tests exercise the real migration up/down/up cycle, exact string hydration, SQL bypass protection, event/inbox consistency and concurrent reversal uniqueness. Production roles must not own tables or have permission to disable triggers; Compose uses development owner credentials.
 
 All integration checks run on PostgreSQL 17. Handwritten SQL is the source of truth for financial DDL; EntitySchema records map runtime data and keep the domain independent of ORM internals. All event payloads include data.transactionId; balance-change events also carry walletId, direction, walletVersion and fixed-scale MoneyProps. SQL validates those fields against the ledger.
+
+## Create a wallet
+
+Rebuild the API after pulling this implementation. Apply pending migrations if this is a fresh database:
+
+```bash
+docker compose up --build -d --wait
+docker compose exec api bun run db:migration:up
+curl -i -X POST http://localhost:3000/wallets \
+  -H 'Authorization: Bearer local-dev-token' \
+  -H 'Content-Type: application/json' \
+  -H 'X-Correlation-Id: create-wallet-example' \
+  -d '{"playerId":"0192f28f-5dc0-7d58-bdb2-814ad6a0f4a1","initialBalance":{"amount":"1000.00","currency":"BRL"}}'
+```
+
+Replace the bearer token if you configured a different AUTH_TOKEN. A successful request returns **201**:
+
+```json
+{
+  "id": "<generated-wallet-uuid>",
+  "playerId": "0192f28f-5dc0-7d58-bdb2-814ad6a0f4a1",
+  "balance": { "amount": "1000.00", "currency": "BRL" },
+  "version": 1
+}
+```
+
+Positive balance creates an internal processed OPENING, one credit ledger entry, and two unpublished outbox events in one SQL transaction. An amount of `"0.00"` creates only the wallet. Version is 1 in both cases. The endpoint never sends events to SQS; publication is a later worker responsibility.
+
+Player IDs must be UUIDs. Amounts must be nonnegative decimal strings with at most 18 integral digits and two fractional digits; accepted spellings normalize to two decimal places. Only BRL is currently accepted, and unknown fields are rejected. The same player/currency cannot be created twice. Reusing this example player ID therefore returns **409 WALLET_ALREADY_EXISTS**; change the player UUID to create another wallet.
+
+Errors: **400** invalid contract, **401** missing/invalid bearer token, **409** duplicate wallet, **503** transient database unavailability, **500** unexpected persistence/invariant failure. SQL details and financial payloads are not returned or logged by the creation use case. A connection loss can leave commit outcome unknown; retrying creation is protected by player/currency uniqueness and may return 409 if the first request committed. This endpoint has no separate idempotency-key contract.
+
+Wallet balance and ledger HTTP queries are not implemented yet. To inspect local opening records for now:
+
+```bash
+docker compose exec postgres psql -U wagering -d wagering -c 'SELECT id, player_id, currency, balance, version FROM wallets;'
+docker compose exec postgres psql -U wagering -d wagering -c 'SELECT wallet_id, direction, amount, balance_before, balance_after FROM wallet_ledger_entries;'
+```

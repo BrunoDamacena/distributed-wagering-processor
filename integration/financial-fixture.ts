@@ -20,10 +20,10 @@ import { Wallet } from '../src/wallets/domain/wallet.js';
 import { WalletLedgerEntry } from '../src/wallets/domain/wallet-ledger-entry.js';
 import { WagerTransaction } from '../src/wagering/domain/wager-transaction.js';
 import { Money } from '../src/shared/domain/money.js';
+import { TransactionFailureCode } from '../src/shared/domain/transaction-failure-code.js';
 import {
   LedgerDirection,
   WagerTransactionKind as Kind,
-  FailureCode,
 } from '../src/wagering/domain/wager-types.js';
 
 export const at = new Date('2026-11-16T00:00:00.000Z');
@@ -192,7 +192,7 @@ export async function createFinancialFixture() {
       kind: Kind,
       value: string,
       reference?: WagerTransaction,
-      reject?: FailureCode,
+      reject?: TransactionFailureCode,
     ) {
       return transaction(async (em) => {
         const record = await em.findOneOrFail(WalletSchema, walletId, {
