@@ -16,7 +16,7 @@ import {
   UsePipes,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { correlationId } from '../../common/http/correlation-id.js';
 import { CreateWalletService } from '../application/create-wallet.service.js';
 import {
   createWalletSchema,
@@ -35,7 +35,7 @@ export class WalletsController {
     @Body({ schema: createWalletSchema }) input: CreateWalletInput,
     @Res({ passthrough: true }) response: Response,
   ) {
-    return this.createWallet.execute(input, this.correlationId(response));
+    return this.createWallet.execute(input, correlationId(response));
   }
 
   @Get(':walletId')
@@ -43,7 +43,7 @@ export class WalletsController {
     @Param('walletId', { schema: walletIdSchema }) walletId: string,
     @Res({ passthrough: true }) response: Response,
   ) {
-    return this.queries.getWallet(walletId, this.correlationId(response));
+    return this.queries.getWallet(walletId, correlationId(response));
   }
 
   @Get(':walletId/ledger')
@@ -52,16 +52,6 @@ export class WalletsController {
     @Query({ schema: ledgerQuerySchema }) query: LedgerQuery,
     @Res({ passthrough: true }) response: Response,
   ) {
-    return this.queries.getLedger(
-      walletId,
-      query,
-      this.correlationId(response),
-    );
-  }
-
-  private correlationId(response: Response): string {
-    return typeof response.locals.correlationId === 'string'
-      ? response.locals.correlationId
-      : randomUUID();
+    return this.queries.getLedger(walletId, query, correlationId(response));
   }
 }

@@ -1,0 +1,45 @@
+import type { Wallet } from '../../wallets/domain/wallet.js';
+import type { WalletLedgerEntry } from '../../wallets/domain/wallet-ledger-entry.js';
+import type { WagerTransaction } from '../domain/wager-transaction.js';
+import type { WagerTransactionKind } from '../domain/wager-types.js';
+import type { IntegrationEvent } from '../../shared/events/integration-event.js';
+import type { WagerCommand } from './wager-command.js';
+
+export const WAGER_STORE = Symbol('WAGER_STORE');
+export interface ReferenceSchedule {
+  attempts: number;
+  nextAttemptAt: Date;
+  expiresAt: Date;
+}
+export interface WagerSession {
+  readonly wallet: Wallet;
+  readonly now: Date;
+  findIdentity(command: WagerCommand): Promise<WagerTransaction[]>;
+  reserve(
+    transaction: WagerTransaction,
+    correlationId: string,
+  ): Promise<boolean>;
+  findReference(
+    providerId: string,
+    externalId: string,
+  ): Promise<WagerTransaction | undefined>;
+  isReversed(referenceId: string, kind: WagerTransactionKind): Promise<boolean>;
+  persistOutcome(input: {
+    transaction: WagerTransaction;
+    correlationId: string;
+    entry?: WalletLedgerEntry;
+    events: IntegrationEvent<object>[];
+    schedule?: ReferenceSchedule;
+  }): Promise<void>;
+}
+export interface WagerStore {
+  withLockedWallet<T>(
+    walletId: string,
+    work: (session: WagerSession) => Promise<T>,
+  ): Promise<T>;
+  findById(id: string): Promise<WagerTransaction | undefined>;
+  findByExternal(
+    providerId: string,
+    externalId: string,
+  ): Promise<WagerTransaction | undefined>;
+}

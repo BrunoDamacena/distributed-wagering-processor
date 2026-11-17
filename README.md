@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation is implemented; wager processing and workers are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Reconciliation and messaging workers are next.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -221,3 +221,32 @@ Limit defaults to 50 and accepts integers 1–100. When nextCursor is non-null, 
 Entries are ordered by ascending walletVersion. The cursor is versioned, opaque and bound to its wallet; it is a pagination position, not an authentication credential or a signed token. New entries committed after a page has been read have higher versions and cannot insert behind its cursor. Pagination is a live traversal, not a frozen snapshot; replaying an old cursor may include newly appended entries. A null cursor means there were no further rows when that page was queried. Empty zero-balance wallets return items=[] and nextCursor=null. LOSS/rejections produce no ledger entries.
 
 Errors: 400 for malformed wallet UUIDs, query parameters or invalid/cross-wallet cursors; 401 for invalid authentication; 404 WALLET_NOT_FOUND for an unknown wallet; 503 for transient database failure. Error responses do not expose SQL or connection details.
+
+
+## Submit and query a wager
+
+Rebuild the API after these source changes (`docker compose up --build -d --wait`). No new migrations are introduced by this slice. Use the wallet and player IDs from wallet creation:
+
+```bash
+curl -i http://localhost:3000/wagering/transactions \
+  -H 'Authorization: Bearer local-dev-token' \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: example-bet-1' \
+  -H 'X-Correlation-Id: wager-example' \
+  -d '{"providerId":"provider-a","externalTransactionId":"bet-1","walletId":"<wallet-id>","playerId":"<player-id>","roundId":"round-1","gameId":"game-1","kind":"BET","money":{"amount":"25.00","currency":"BRL"}}'
+```
+
+A funded BET returns 200 with `{ transactionId, status: "PROCESSED", balance: { amount, currency }, walletVersion, idempotentReplay: false }`. Repeat the same body and key to receive the original stored balance/version with `idempotentReplay: true`; the wallet is debited once. Changed payloads or reuse of an external transaction ID under another key return 409. Keep the same key when retrying after a timeout or infrastructure failure. The bounded connection pool can also return retryable 503 under load; retry with backoff and the same key.
+
+Kinds are BET, WIN, LOSS, REFUND and ROLLBACK. LOSS changes no balance. REFUND and ROLLBACK require `referenceExternalTransactionId`; WIN may supply one. References are scoped to the provider and must match wallet/player/currency/round. Reversals require the original amount. REFUND reverses BET; ROLLBACK reverses BET, WIN or REFUND. Each reference permits one successful REFUND and one successful ROLLBACK, with permanently consumed successful slots.
+
+Business rejections return 422 with a stable `failureCode` and stored balance/version. Missing/nonterminal references return 202 PENDING_REFERENCE with no balance effect. Retry schedule and expiry are durable, but the reference retry worker is not implemented yet; pending transactions do not automatically complete in this slice. Events are committed to the outbox; publication to SQS follows with the messaging workers.
+
+```bash
+curl -i -H 'Authorization: Bearer local-dev-token' \
+  'http://localhost:3000/wagering/transactions/<transaction-id>'
+curl -i -H 'Authorization: Bearer local-dev-token' \
+  'http://localhost:3000/providers/provider-a/wagering/transactions/bet-1'
+```
+
+Lookups return the persisted command context, outcome, reference and timestamps. Submission errors: 400 invalid contract/missing key, 401 invalid authentication, 404 wallet missing, 409 identity conflict, 503 transient infrastructure error, 500 unexpected persistence failure. An unknown transaction lookup returns 404.

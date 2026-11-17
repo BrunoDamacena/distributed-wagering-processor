@@ -20,6 +20,13 @@ const transientCodes = new Set([
   'EPIPE',
 ]);
 
+// pg/pg-pool emit these timeout failures without a structured error code.
+const transientMessages = new Set([
+  'Query read timeout',
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+]);
+
 export interface DatabaseErrorClassification {
   kind: 'unique' | 'transient' | 'unexpected';
   code?: string;
@@ -43,6 +50,6 @@ export function classifyDatabaseError(
     error instanceof ConnectionException ||
     transientCodes.has(code ?? '') ||
     code?.startsWith('08') ||
-    (error instanceof Error && error.message === 'Query read timeout');
+    (error instanceof Error && transientMessages.has(error.message));
   return { kind: transient ? 'transient' : 'unexpected', code, constraint };
 }
