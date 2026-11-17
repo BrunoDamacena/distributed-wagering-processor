@@ -1,3 +1,4 @@
+import { httpApplication } from './wallet-http-fixture.js';
 import {
   WagerTransactionKind,
   WagerTransactionStatus,
@@ -5,16 +6,10 @@ import {
 } from '../src/wagering/domain/wager-types.js';
 import 'reflect-metadata';
 import { beforeAll, afterAll, describe, expect, test } from 'bun:test';
-import { Test } from '@nestjs/testing';
-import { ConfigModule } from '@nestjs/config';
 import type { INestApplication } from '@nestjs/common';
 import { MikroORM } from '@mikro-orm/postgresql';
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
-import { AuthModule } from '../src/auth/auth.module.js';
-import { WalletsController } from '../src/wallets/http/wallets.controller.js';
-import { CreateWalletService } from '../src/wallets/application/create-wallet.service.js';
-import { RequestLoggingMiddleware } from '../src/observability/request-logging.middleware.js';
 import { createFinancialFixture, sql } from './financial-fixture.js';
 import {
   WalletSchema,
@@ -24,25 +19,6 @@ import {
 } from '../src/database/persistence/records.js';
 import { createOrmOptions } from '../src/database/orm-options.js';
 
-async function httpApplication(orm: MikroORM): Promise<INestApplication> {
-  const module = await Test.createTestingModule({
-    imports: [
-      ConfigModule.forRoot({
-        isGlobal: true,
-        ignoreEnvFile: true,
-        load: [() => ({ AUTH_TOKEN: 'test-token' })],
-      }),
-      AuthModule,
-    ],
-    controllers: [WalletsController],
-    providers: [CreateWalletService, { provide: MikroORM, useValue: orm }],
-  }).compile();
-  const app = module.createNestApplication({ logger: false });
-  const logging = new RequestLoggingMiddleware();
-  app.use(logging.use.bind(logging));
-  await app.init();
-  return app;
-}
 const body = (value = '1000.00', playerId: string = randomUUID()) => ({
   playerId,
   initialBalance: { amount: value, currency: 'BRL' },

@@ -66,7 +66,7 @@ This retains PostgreSQL data. `docker compose down -v` deliberately deletes loca
 ## Current limitations
 
 - Authentication is explicitly deferred. `AuthModule` enforces a dummy shared bearer token; it does not verify provider identity. The provider identity port remains available for external IdP integration.
-- Financial migrations, mappings and POST /wallets exist; wallet queries, wager processing, consumers and publishers are still pending.
+- Financial migrations, mappings and POST /wallets exist; wallet creation and query endpoints are available; wager processing, consumers and publishers are still pending.
 - Metrics and graceful worker draining arrive with the processing slice.
 - Compose credentials and loopback bindings are intended for local evaluation.
 
@@ -126,7 +126,7 @@ MikroORM's optional `tinyglobby` fallback is included because Bun 1.3.3 does not
 
 `src/shared/domain/money.ts` provides exact, immutable decimal money. Wallet and ledger classes live under `src/wallets/domain`; wagering rules and transaction transitions live under `src/wagering/domain`. They do not depend on NestJS or MikroORM. Run their tests with the standard `bun run test` command.
 
-These objects validate in-memory operations and return ledger changes for atomic persistence; they do not provide cross-process locking, durable idempotency or reversal uniqueness. Wallet creation persists those changes atomically; wallet queries and the shared wager-processing use case are the next slices.
+These objects validate in-memory operations and return ledger changes for atomic persistence; they do not provide cross-process locking, durable idempotency or reversal uniqueness. Wallet creation persists those changes atomically; the shared wager-processing use case is the next slice.
 
 ### Financial schema rollout
 
@@ -174,9 +174,50 @@ Player IDs must be UUIDs. Amounts must be nonnegative decimal strings with at mo
 
 Errors: **400** invalid contract, **401** missing/invalid bearer token, **409** duplicate wallet, **503** transient database unavailability, **500** unexpected persistence/invariant failure. SQL details and financial payloads are not returned or logged by the creation use case. A connection loss can leave commit outcome unknown; retrying creation is protected by player/currency uniqueness and may return 409 if the first request committed. This endpoint has no separate idempotency-key contract.
 
-Wallet balance and ledger HTTP queries are not implemented yet. To inspect local opening records for now:
+Wallet balance and ledger HTTP queries are available below. You can also inspect local opening records directly:
 
 ```bash
 docker compose exec postgres psql -U wagering -d wagering -c 'SELECT id, player_id, currency, balance, version FROM wallets;'
 docker compose exec postgres psql -U wagering -d wagering -c 'SELECT wallet_id, direction, amount, balance_before, balance_after FROM wallet_ledger_entries;'
 ```
+
+## Read a wallet and its ledger
+
+Both endpoints require the same bearer token as creation. Replace `<wallet-id>` with the ID returned by POST /wallets:
+
+```bash
+curl -i -H 'Authorization: Bearer local-dev-token' \
+  'http://localhost:3000/wallets/<wallet-id>'
+
+curl -i -H 'Authorization: Bearer local-dev-token' \
+  'http://localhost:3000/wallets/<wallet-id>/ledger?limit=50'
+```
+
+GET /wallets/:walletId returns the current `{ id, playerId, balance, version }`. All money amounts remain fixed-scale decimal strings.
+
+GET /wallets/:walletId/ledger returns:
+
+```json
+{
+  "walletId": "<wallet-id>",
+  "items": [
+    {
+      "id": "<ledger-entry-id>",
+      "transactionId": "<transaction-id>",
+      "walletVersion": 1,
+      "direction": "CREDIT",
+      "money": { "amount": "1000.00", "currency": "BRL" },
+      "balanceBefore": { "amount": "0.00", "currency": "BRL" },
+      "balanceAfter": { "amount": "1000.00", "currency": "BRL" },
+      "createdAt": "2026-11-17T00:00:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+Limit defaults to 50 and accepts integers 1–100. When nextCursor is non-null, pass it unchanged as the `cursor` query parameter for the next page. Use `curl --get --data-urlencode 'cursor=<returned-cursor>'` when constructing requests in a shell. Do not include angle-bracket placeholders literally in commands.
+
+Entries are ordered by ascending walletVersion. The cursor is versioned, opaque and bound to its wallet; it is a pagination position, not an authentication credential or a signed token. New entries committed after a page has been read have higher versions and cannot insert behind its cursor. Pagination is a live traversal, not a frozen snapshot; replaying an old cursor may include newly appended entries. A null cursor means there were no further rows when that page was queried. Empty zero-balance wallets return items=[] and nextCursor=null. LOSS/rejections produce no ledger entries.
+
+Errors: 400 for malformed wallet UUIDs, query parameters or invalid/cross-wallet cursors; 401 for invalid authentication; 404 WALLET_NOT_FOUND for an unknown wallet; 503 for transient database failure. Error responses do not expose SQL or connection details.
