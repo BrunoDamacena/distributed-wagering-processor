@@ -1,3 +1,6 @@
+import { MetricsModule } from '../src/observability/metrics.module.js';
+import { WalletReconciliationController } from '../src/wallets/http/wallet-reconciliation.controller.js';
+import { reconciliationProviders } from '../src/wallets/reconciliation.providers.js';
 import 'reflect-metadata';
 import type { INestApplication } from '@nestjs/common';
 import { MikroORM } from '@mikro-orm/postgresql';
@@ -20,9 +23,11 @@ export async function httpApplication(
         load: [() => ({ AUTH_TOKEN: 'test-token' })],
       }),
       AuthModule,
+      MetricsModule,
     ],
-    controllers: [WalletsController],
+    controllers: [WalletsController, WalletReconciliationController],
     providers: [
+      ...reconciliationProviders,
       CreateWalletService,
       WalletQueryService,
       { provide: MikroORM, useValue: orm },

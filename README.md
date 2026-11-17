@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Reconciliation and messaging workers are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. Messaging workers are next.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -250,3 +250,42 @@ curl -i -H 'Authorization: Bearer local-dev-token' \
 ```
 
 Lookups return the persisted command context, outcome, reference and timestamps. Submission errors: 400 invalid contract/missing key, 401 invalid authentication, 404 wallet missing, 409 identity conflict, 503 transient infrastructure error, 500 unexpected persistence failure. An unknown transaction lookup returns 404.
+
+
+## Reconcile a wallet
+
+Rebuild the API with `docker compose up --build -d --wait` after changing source. This slice adds no migrations.
+
+```bash
+curl -i -X POST -H 'Authorization: Bearer local-dev-token' \
+  'http://localhost:3000/wallets/<wallet-id>/reconciliation'
+```
+
+Example response (200):
+
+```json
+{
+  "walletId": "<wallet-id>",
+  "walletVersion": 2,
+  "storedBalance": { "amount": "975.00", "currency": "BRL" },
+  "calculatedBalance": { "amount": "975.00", "currency": "BRL" },
+  "difference": { "amount": "0.00", "currency": "BRL" },
+  "checkedEntries": 2,
+  "consistent": true,
+  "checkedAt": "2026-11-17T12:00:00.000Z"
+}
+```
+
+`calculatedBalance` is the exact sum of ledger credits minus debits, including OPENING. `difference` is stored minus calculated balance and can be negative. Amounts remain decimal strings. `checkedEntries` is an integer count. Zero-balance wallets without entries reconcile to zero. LOSS and rejected operations have no ledger entries to sum.
+
+A single SQL statement reads both sides from one committed snapshot without locking the wallet. A concurrent commit after the statement begins appears on the next check. The response checks balance equality, not every ledger-chain or transaction invariant. A discrepancy still returns 200 with `consistent: false`; it is logged and counted, and no wallet, transaction, ledger or outbox data is changed. Diagnostic aggregate totals can exceed the normal Money range so corruption can be reported precisely.
+
+Errors: 400 malformed wallet UUID, 401 invalid authentication, 404 wallet missing, 503 transient database/pool failure, 500 unexpected query failure. SQL details are not exposed.
+
+## Reconciliation metrics
+
+```bash
+curl -H 'Authorization: Bearer local-dev-token' http://localhost:3000/metrics
+```
+
+The protected endpoint returns Prometheus text counters: `wallet_reconciliation_checks_total` and `wallet_reconciliation_discrepancies_total`. Each completed check increments the first; a mismatch also increments the second. Failed requests are excluded. Counters are per process, reset on restart, and must be scraped from every replica and aggregated externally. They are observability data, not financial or idempotency state. Other challenge business metrics remain pending with the workers.
