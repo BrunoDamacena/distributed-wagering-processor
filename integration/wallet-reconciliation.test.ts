@@ -158,7 +158,7 @@ describe('wallet reconciliation over HTTP and PostgreSQL', () => {
       calculatedBalance: { amount: '75.00' },
     });
   });
-  test('reports positive/negative discrepancies, emits measurements and never repairs balances', async () => {
+  test('reports positive/negative discrepancies, logs outcomes and never repairs balances', async () => {
     const wallet = await fixture.open();
     const countersBefore = await metrics();
     const errorLog = spyOn(Logger.prototype, 'error').mockImplementation(
@@ -199,18 +199,12 @@ describe('wallet reconciliation over HTTP and PostgreSQL', () => {
         countersAfter.wallet_reconciliation_discrepancies_total! -
           countersBefore.wallet_reconciliation_discrepancies_total!,
       ).toBe(4n);
-      expect(errorLog).toHaveBeenCalledWith(
-        expect.objectContaining({
-          event: 'wallet.reconciliation.completed',
-          walletId: wallet.id,
-          correlationId: 'reconcile-discrepancy',
-          consistent: false,
-          metrics: {
-            wallet_reconciliation_checks_total: 1,
-            wallet_reconciliation_discrepancies_total: 1,
-          },
-        }),
-      );
+      expect(errorLog).toHaveBeenCalledWith({
+        event: 'wallet.reconciliation.completed',
+        walletId: wallet.id,
+        correlationId: 'reconcile-discrepancy',
+        consistent: false,
+      });
     } finally {
       errorLog.mockRestore();
     }

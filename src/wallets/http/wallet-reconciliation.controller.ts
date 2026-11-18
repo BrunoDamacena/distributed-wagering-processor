@@ -46,17 +46,13 @@ export class WalletReconciliationController {
       this.metrics.increment(CounterName.ReconciliationChecks);
       if (!result.consistent)
         this.metrics.increment(CounterName.ReconciliationDiscrepancies);
-      const measurement = {
+      const completion = {
         event: 'wallet.reconciliation.completed',
         ...context,
         consistent: result.consistent,
-        metrics: {
-          wallet_reconciliation_checks_total: 1,
-          wallet_reconciliation_discrepancies_total: result.consistent ? 0 : 1,
-        },
       };
-      if (result.consistent) this.logger.log(measurement);
-      else this.logger.error(measurement);
+      if (result.consistent) this.logger.log(completion);
+      else this.logger.error(completion);
       return result;
     } catch (error) {
       if (
