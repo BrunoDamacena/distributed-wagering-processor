@@ -21,6 +21,11 @@ import {
 } from './wager-application-error.js';
 import { wagerResult } from './wager-result.js';
 
+export interface WagerProcessingContext {
+  correlationId: string;
+  delivery?: { consumerName: string; messageId: string };
+}
+
 /** No HTTP/ORM dependencies: both HTTP and SQS can invoke the same financial operation. */
 export class ProcessWagerService {
   constructor(
@@ -28,13 +33,7 @@ export class ProcessWagerService {
     private readonly telemetry: WagerTelemetry = NO_WAGER_TELEMETRY,
   ) {}
 
-  execute(
-    rawCommand: unknown,
-    context: {
-      correlationId: string;
-      delivery?: { consumerName: string; messageId: string };
-    },
-  ) {
+  execute(rawCommand: unknown, context: WagerProcessingContext) {
     return measureWager(
       this.telemetry,
       context.delivery ? WagerIngress.Sqs : WagerIngress.Http,
@@ -42,13 +41,7 @@ export class ProcessWagerService {
     );
   }
 
-  private async process(
-    rawCommand: unknown,
-    context: {
-      correlationId: string;
-      delivery?: { consumerName: string; messageId: string };
-    },
-  ) {
+  private async process(rawCommand: unknown, context: WagerProcessingContext) {
     const parsed = submitWagerSchema.safeParse(rawCommand);
     if (!parsed.success)
       throw new WagerApplicationError(ErrorCode.InvalidRequest);
