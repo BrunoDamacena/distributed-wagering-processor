@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
 export enum CounterName {
+  OutboxPublished = 'outbox_events_published_total',
+  OutboxRetries = 'outbox_publication_retries_total',
+  OutboxLeaseLost = 'outbox_lease_lost_total',
+  OutboxFailures = 'outbox_worker_failures_total',
+
   QueueReceived = 'sqs_requests_received_total',
   QueueDuplicates = 'sqs_requests_duplicates_total',
   QueueRetries = 'sqs_requests_retries_total',
@@ -14,6 +19,15 @@ export enum CounterName {
   ReconciliationDiscrepancies = 'wallet_reconciliation_discrepancies_total',
 }
 const descriptions: Record<CounterName, string> = {
+  [CounterName.OutboxPublished]:
+    'Events marked published after confirmed SQS send.',
+  [CounterName.OutboxRetries]:
+    'Persisted publication retries after send failure.',
+  [CounterName.OutboxLeaseLost]:
+    'Publication results rejected because the lease no longer belongs to this publisher.',
+  [CounterName.OutboxFailures]:
+    'Outbox claim, statistics or settlement failures.',
+
   [CounterName.QueueFailed]:
     'SQS deliveries returning a failed transaction, including replay.',
   [CounterName.QueueReceived]: 'SQS request deliveries received.',
@@ -35,19 +49,47 @@ const descriptions: Record<CounterName, string> = {
     'Wallet balance reconciliation checks reporting a discrepancy.',
 };
 
+export enum GaugeName {
+  OutboxPending = 'outbox_pending_events',
+  OutboxLagSeconds = 'outbox_oldest_pending_age_seconds',
+  OutboxStatsTimestampSeconds = 'outbox_stats_last_success_timestamp_seconds',
+}
+const gaugeDescriptions: Record<GaugeName, string> = {
+  [GaugeName.OutboxPending]:
+    'Shared database unpublished event count, not summed across replicas.',
+  [GaugeName.OutboxLagSeconds]:
+    'Age in seconds of the oldest unpublished event.',
+  [GaugeName.OutboxStatsTimestampSeconds]:
+    'Unix timestamp of the last successful outbox statistics query.',
+};
+
 /** Per-process, low-cardinality counters; scrape every replica and aggregate externally. */
 @Injectable()
 export class MetricsService {
   private readonly counters = new Map<CounterName, bigint>();
+  private readonly gauges = new Map<GaugeName, number>();
+  setGauge(name: GaugeName, value: number): void {
+    if (!Number.isFinite(value) || value < 0)
+      throw new RangeError('Invalid metric value');
+    this.gauges.set(name, value);
+  }
   increment(name: CounterName): void {
     this.counters.set(name, (this.counters.get(name) ?? 0n) + 1n);
   }
   render(): string {
-    return Object.values(CounterName)
-      .map(
-        (name) =>
-          `# HELP ${name} ${descriptions[name]}\n# TYPE ${name} counter\n${name} ${this.counters.get(name) ?? 0n}\n`,
-      )
-      .join('');
+    return (
+      Object.values(CounterName)
+        .map(
+          (name) =>
+            `# HELP ${name} ${descriptions[name]}\n# TYPE ${name} counter\n${name} ${this.counters.get(name) ?? 0n}\n`,
+        )
+        .join('') +
+      Object.values(GaugeName)
+        .map(
+          (name) =>
+            `# HELP ${name} ${gaugeDescriptions[name]}\n# TYPE ${name} gauge\n${name} ${this.gauges.get(name) ?? 0}\n`,
+        )
+        .join('')
+    );
   }
 }

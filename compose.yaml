@@ -45,6 +45,7 @@ services:
       AWS_SECRET_ACCESS_KEY: test
       SQS_ENDPOINT: http://localstack:4566
       SQS_CONSUMER_ENABLED: ${SQS_CONSUMER_ENABLED:-true}
+      OUTBOX_PUBLISHER_ENABLED: ${OUTBOX_PUBLISHER_ENABLED:-true}
     ports:
       - '127.0.0.1:${API_PORT:-3000}:3000'
     depends_on:

@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. The inbound SQS consumer and persistent inbox are implemented; outbox publication and reference retry workers are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. The inbound SQS consumer and persistent inbox are implemented; the transactional outbox publisher is implemented; automatic reference retries are next.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -66,8 +66,8 @@ This retains PostgreSQL data. `docker compose down -v` deliberately deletes loca
 ## Current limitations
 
 - Authentication is explicitly deferred. `AuthModule` enforces a dummy shared bearer token; it does not verify provider identity. The provider identity port remains available for external IdP integration.
-- Financial migrations, mappings and POST /wallets exist; wallet creation and query endpoints are available; wager processing, consumers and publishers are still pending.
-- Metrics and graceful worker draining arrive with the processing slice.
+- Automatic pending-reference retries/expiry remain pending; accepted reference-dependent operations currently retain their durable pending state.
+- HTTP-wide business/latency metrics and lock-conflict metrics remain pending. Queue, reconciliation and outbox metrics plus worker drain are implemented.
 - Compose credentials and loopback bindings are intended for local evaluation.
 
 ## Dummy authentication
@@ -112,7 +112,7 @@ Generate migration source files locally, then rebuild the image before applying 
 
 ### PostgreSQL integration check
 
-With PostgreSQL running, `DATABASE_URL` points to the database from `.env` (Bun loads it). No SQS dependency is needed for this check:
+With PostgreSQL running, `DATABASE_URL` points to the database from `.env` (Bun loads it). The complete integration suite requires both PostgreSQL and LocalStack:
 
 ```bash
 bun run test:integration
@@ -168,7 +168,7 @@ Replace the bearer token if you configured a different AUTH_TOKEN. A successful 
 }
 ```
 
-Positive balance creates an internal processed OPENING, one credit ledger entry, and two unpublished outbox events in one SQL transaction. An amount of `"0.00"` creates only the wallet. Version is 1 in both cases. The endpoint never sends events to SQS; publication is a later worker responsibility.
+Positive balance creates an internal processed OPENING, one credit ledger entry, and two unpublished outbox events in one SQL transaction. An amount of `"0.00"` creates only the wallet. Version is 1 in both cases. The endpoint commits events to the outbox; the independent publisher sends them to SQS after commit.
 
 Player IDs must be UUIDs. Amounts must be nonnegative decimal strings with at most 18 integral digits and two fractional digits; accepted spellings normalize to two decimal places. Only BRL is currently accepted, and unknown fields are rejected. The same player/currency cannot be created twice. Reusing this example player ID therefore returns **409 WALLET_ALREADY_EXISTS**; change the player UUID to create another wallet.
 
@@ -240,7 +240,7 @@ A funded BET returns 200 with `{ transactionId, status: "PROCESSED", balance: { 
 
 Kinds are BET, WIN, LOSS, REFUND and ROLLBACK. LOSS changes no balance. REFUND and ROLLBACK require `referenceExternalTransactionId`; WIN may supply one. References are scoped to the provider and must match wallet/player/currency/round. Reversals require the original amount. REFUND reverses BET; ROLLBACK reverses BET, WIN or REFUND. Each reference permits one successful REFUND and one successful ROLLBACK, with permanently consumed successful slots.
 
-Business rejections return 422 with a stable `failureCode` and stored balance/version. Missing/nonterminal references return 202 PENDING_REFERENCE with no balance effect. Retry schedule and expiry are durable, but the reference retry worker is not implemented yet; pending transactions do not automatically complete in this slice. Events are committed to the outbox; publication to SQS follows with the messaging workers.
+Business rejections return 422 with a stable `failureCode` and stored balance/version. Missing/nonterminal references return 202 PENDING_REFERENCE with no balance effect. Retry schedule and expiry are durable, but the reference retry worker is not implemented yet; pending transactions do not automatically complete in this slice. Events commit to the outbox and the publisher delivers them to SQS after commit.
 
 ```bash
 curl -i -H 'Authorization: Bearer local-dev-token' \
@@ -288,7 +288,7 @@ Errors: 400 malformed wallet UUID, 401 invalid authentication, 404 wallet missin
 curl -H 'Authorization: Bearer local-dev-token' http://localhost:3000/metrics
 ```
 
-The protected endpoint returns Prometheus text counters: `wallet_reconciliation_checks_total` and `wallet_reconciliation_discrepancies_total`. Each completed check increments the first; a mismatch also increments the second. Failed requests are excluded. Counters are per process, reset on restart, and must be scraped from every replica and aggregated externally. They are observability data, not financial or idempotency state. Other challenge business metrics remain pending with the workers.
+The protected endpoint returns Prometheus text counters: `wallet_reconciliation_checks_total` and `wallet_reconciliation_discrepancies_total`. Each completed check increments the first; a mismatch also increments the second. Failed requests are excluded. Counters are per process, reset on restart, and must be scraped from every replica and aggregated externally. They are observability data, not financial or idempotency state. Outbox and SQS delivery metrics are available; remaining HTTP-wide business/latency and lock metrics are pending.
 
 
 ## Process requests through SQS
@@ -320,4 +320,33 @@ Each delivery starts with 60 seconds visibility, extended every 20 seconds while
 
 `GET /metrics` now includes `sqs_requests_*` counters for deliveries, duplicates, scheduled retries, confirmed application DLQ sends and outcome statuses. These count delivery attempts, including replays, and remain per process. Broker-managed redrives are not included in the application DLQ-send counter. The remaining processing-latency, lock and outbox metrics are still pending. Logs omit message bodies, receipt handles and raw SDK/database errors.
 
-Outbox events are still stored without automatic publication; pending references are still stored without automatic resolution. Those durable workers are the next slices.
+Outbox events are published automatically by the relay described below. Pending references still await the automatic resolution worker.
+
+
+## Publish committed events from the outbox
+
+`OUTBOX_PUBLISHER_ENABLED=true` (default) starts two publication slots per API process. Rebuild with `docker compose up --build -d --wait`; existing unpublished events will also drain. Set the flag to `false` for an HTTP/consumer process that should not publish. `SQS_CONSUMER_ENABLED` independently controls inbound requests. Apply migrations explicitly before starting workers on a fresh database; no new migration is needed for this slice.
+
+A short database transaction claims one due event with `FOR UPDATE SKIP LOCKED`, a unique token and a 30-second lease. It commits before calling SQS. Each wallet's earliest unpublished `(occurred_at, id)` row holds back that wallet's later rows; other wallets progress independently. This stored order is not a universal commit sequence when timestamps tie. Consumers should use event IDs and wallet versions rather than infer financial correctness from arrival order.
+
+SQS receives the stored JSON envelope with `MessageGroupId=walletId` and `MessageDeduplicationId=eventId`. The publisher marks success only after SendMessage succeeds and only while its token/lease is still current. Send failure schedules a persisted 1/2/4/8/... second retry, capped at 60 seconds. Attempts count acquired claims, including a process that died before sending. Events are retained indefinitely until published; an invalid configuration/event can therefore block its wallet's later events and requires investigation through lag/backlog metrics. Raw SDK errors and payloads are not logged.
+
+A crash before send is recovered after lease expiry. A crash after SQS accepts the event but before database acknowledgement can resend the same event ID. FIFO deduplication suppresses repeats within its five-minute window; later duplicates remain possible. Downstream consumers must persist deduplication by `eventId`. This slice does not implement a downstream event consumer or claim exactly-once delivery.
+
+Worker shutdown stops acquiring work and drains active sends/settlement before clients close. Unsettled claims remain recoverable after expiry. SQS calls have a five-second combined queue-resolution/send deadline, shorter than the lease. Database server time governs lease/finalization/retry eligibility.
+
+Inspect delivery state and observe events (receiving temporarily hides them):
+
+```bash
+docker compose exec postgres psql -U wagering -d wagering -c \
+  'SELECT id, event_type, attempts, next_attempt_at, claimed_until, published_at, last_error_code FROM outbox_messages ORDER BY occurred_at, id;'
+docker compose exec localstack awslocal sqs get-queue-url --queue-name wager-events.fifo
+# Use the returned event queue URL:
+docker compose exec localstack awslocal sqs receive-message \
+  --queue-url '<event-queue-url>' --wait-time-seconds 1 --max-number-of-messages 10 \
+  --message-system-attribute-names MessageGroupId
+```
+
+Protected `/metrics` adds `outbox_events_published_total`, `outbox_publication_retries_total`, `outbox_lease_lost_total` and `outbox_worker_failures_total`. They are per-process counters. Gauges `outbox_pending_events` and `outbox_oldest_pending_age_seconds` describe the shared database backlog: do not sum them across replicas. `outbox_stats_last_success_timestamp_seconds` indicates freshness (zero means no successful snapshot yet); stale gauges during a database outage do not indicate recovery.
+
+Tests create disposable event queues/schemas, run two independent publisher processes, verify uncommitted events cannot publish, check expired/stale claims and SQS recovery, and kill dedicated child processes before send and after send/before settlement. Test-controlled lease expiry avoids waiting 30 seconds while exercising the same database expiry predicates. Stable IDs and broker-window deduplication are verified; downstream deduplication outside that window remains the subscriber's responsibility.

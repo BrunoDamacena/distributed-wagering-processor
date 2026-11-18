@@ -2,6 +2,9 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
   const consumerEnabled = env.SQS_CONSUMER_ENABLED ?? 'true';
   if (!['true', 'false'].includes(consumerEnabled))
     throw new Error('SQS_CONSUMER_ENABLED must be true or false');
+  const publisherEnabled = env.OUTBOX_PUBLISHER_ENABLED ?? 'true';
+  if (!['true', 'false'].includes(publisherEnabled))
+    throw new Error('OUTBOX_PUBLISHER_ENABLED must be true or false');
   const port = String(env.PORT ?? '3000');
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535');
@@ -50,6 +53,7 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
     ...env,
     NODE_ENV: nodeEnv,
     SQS_CONSUMER_ENABLED: consumerEnabled === 'true',
+    OUTBOX_PUBLISHER_ENABLED: publisherEnabled === 'true',
     PORT: Number(port),
     DATABASE_URL: databaseUrl,
   };
