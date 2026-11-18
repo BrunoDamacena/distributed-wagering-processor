@@ -1,4 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  WalletApplicationError,
+  WalletApplicationErrorCode as Code,
+} from './wallet-application-error.js';
+import { Injectable } from '@nestjs/common';
 import { QueryOrder } from '@mikro-orm/core';
 import { MikroORM, type EntityManager } from '@mikro-orm/postgresql';
 import {
@@ -10,20 +14,16 @@ import {
   ledgerFromRecord,
 } from '../../database/persistence/domain-mappers.js';
 import { classifyDatabaseError } from '../../database/database-error.js';
-import { WalletNotFoundException } from '../../common/exceptions/wallet-not-found.exception.js';
-import { InfrastructureUnavailableException } from '../../common/exceptions/infrastructure-unavailable.exception.js';
-import { FinancialPersistenceException } from '../../common/exceptions/financial-persistence.exception.js';
 import { decodeLedgerCursor, encodeLedgerCursor } from './ledger-cursor.js';
 
 @Injectable()
 export class WalletQueryService {
-  private readonly logger = new Logger(WalletQueryService.name);
   constructor(private readonly orm: MikroORM) {}
 
-  getWallet(walletId: string, correlationId: string) {
-    return this.read(walletId, correlationId, async (em) => {
+  getWallet(walletId: string) {
+    return this.read(async (em) => {
       const record = await em.findOne(WalletSchema, walletId);
-      if (!record) throw new WalletNotFoundException();
+      if (!record) throw new WalletApplicationError(Code.NotFound, 'query');
       const wallet = walletFromRecord(record);
       return {
         id: wallet.id,
@@ -34,17 +34,13 @@ export class WalletQueryService {
     });
   }
 
-  getLedger(
-    walletId: string,
-    query: { cursor?: string; limit: number },
-    correlationId: string,
-  ) {
+  getLedger(walletId: string, query: { cursor?: string; limit: number }) {
     const afterVersion = query.cursor
       ? decodeLedgerCursor(query.cursor, walletId)
       : undefined;
-    return this.read(walletId, correlationId, async (em) => {
+    return this.read(async (em) => {
       if (!(await em.findOne(WalletSchema, walletId)))
-        throw new WalletNotFoundException();
+        throw new WalletApplicationError(Code.NotFound, 'query');
       const rows = await em.find(
         LedgerSchema,
         {
@@ -79,27 +75,23 @@ export class WalletQueryService {
     });
   }
 
-  private async read<T>(
-    walletId: string,
-    correlationId: string,
-    work: (em: EntityManager) => Promise<T>,
-  ): Promise<T> {
+  private async read<T>(work: (em: EntityManager) => Promise<T>): Promise<T> {
     try {
       return await work(this.orm.em.fork());
     } catch (error) {
-      if (error instanceof WalletNotFoundException) throw error;
+      if (error instanceof WalletApplicationError) throw error;
       const databaseError = classifyDatabaseError(error);
-      this.logger.error({
-        event: 'wallet.query.failed',
-        correlationId,
-        walletId,
-        errorCode: databaseError.code ?? 'UNKNOWN',
-      });
       if (databaseError.kind === 'transient')
-        throw new InfrastructureUnavailableException(
-          'Wallet queries are temporarily unavailable',
+        throw new WalletApplicationError(
+          Code.Unavailable,
+          'query',
+          databaseError.code,
         );
-      throw new FinancialPersistenceException('Wallet query failed');
+      throw new WalletApplicationError(
+        Code.PersistenceFailure,
+        'query',
+        databaseError.code,
+      );
     }
   }
 }

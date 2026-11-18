@@ -1,15 +1,25 @@
 import type { ReconciliationReader } from './reconciliation-reader.js';
-import { WalletReadError, WalletReadErrorCode } from './wallet-read-error.js';
+import {
+  WalletApplicationError,
+  WalletApplicationErrorCode,
+} from './wallet-application-error.js';
 
 export class ReconcileWalletService {
   constructor(private readonly reader: ReconciliationReader) {}
 
   async execute(walletId: string) {
     const snapshot = await this.reader.read(walletId);
-    if (!snapshot) throw new WalletReadError(WalletReadErrorCode.NotFound);
+    if (!snapshot)
+      throw new WalletApplicationError(
+        WalletApplicationErrorCode.NotFound,
+        'reconciliation',
+      );
     const checkedEntries = Number(snapshot.checkedEntries);
     if (!Number.isSafeInteger(checkedEntries) || checkedEntries < 0)
-      throw new WalletReadError(WalletReadErrorCode.PersistenceFailure);
+      throw new WalletApplicationError(
+        WalletApplicationErrorCode.PersistenceFailure,
+        'reconciliation',
+      );
     const money = (amount: string) => ({ amount, currency: snapshot.currency });
     return {
       walletId: snapshot.walletId,

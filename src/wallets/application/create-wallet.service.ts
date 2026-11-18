@@ -1,11 +1,11 @@
 import {
+  WalletApplicationError,
+  WalletApplicationErrorCode as Code,
+} from './wallet-application-error.js';
+import {
   MetricsService,
   CounterName,
 } from '../../observability/metrics.service.js';
-import { InvalidInitialBalanceException } from '../../common/exceptions/invalid-initial-balance.exception.js';
-import { WalletAlreadyExistsException } from '../../common/exceptions/wallet-already-exists.exception.js';
-import { InfrastructureUnavailableException } from '../../common/exceptions/infrastructure-unavailable.exception.js';
-import { FinancialPersistenceException } from '../../common/exceptions/financial-persistence.exception.js';
 import type { IntegrationEvent } from '../../shared/events/integration-event.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { classifyDatabaseError } from '../../database/database-error.js';
@@ -50,7 +50,11 @@ export class CreateWalletService {
       initialBalance = Money.from(input.initialBalance);
     } catch (error) {
       if (error instanceof DomainError)
-        throw new InvalidInitialBalanceException(error.code);
+        throw new WalletApplicationError(
+          Code.InvalidInitialBalance,
+          'creation',
+          error.code,
+        );
       throw error;
     }
     const at = new Date();
@@ -127,22 +131,20 @@ export class CreateWalletService {
         databaseError.kind === 'unique' &&
         databaseError.constraint === 'uq_wallet_owner'
       ) {
-        throw new WalletAlreadyExistsException();
+        throw new WalletApplicationError(Code.AlreadyExists, 'creation');
       }
       const transient = databaseError.kind === 'transient';
-      // Never hand SQL exception text/parameters to the HTTP error logger.
-      this.logger.error({
-        event: 'wallet.creation.failed',
-        correlationId,
-        walletId: wallet.id,
-        transient,
-        errorCode: databaseError.code ?? 'UNKNOWN',
-      });
       if (transient)
-        throw new InfrastructureUnavailableException(
-          'Wallet creation is temporarily unavailable',
+        throw new WalletApplicationError(
+          Code.Unavailable,
+          'creation',
+          databaseError.code,
         );
-      throw new FinancialPersistenceException('Wallet creation failed');
+      throw new WalletApplicationError(
+        Code.PersistenceFailure,
+        'creation',
+        databaseError.code,
+      );
     }
     if (initialBalance.isPositive()) {
       try {

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { normalizedUuidSchema } from '../../common/validation/request-primitives.schema.js';
-import { InvalidLedgerCursorException } from '../../common/exceptions/invalid-ledger-cursor.exception.js';
+import {
+  WalletApplicationError,
+  WalletApplicationErrorCode,
+} from './wallet-application-error.js';
 
 const cursorSchema = z.strictObject({
   version: z.literal(1),
@@ -26,6 +29,9 @@ export function decodeLedgerCursor(token: string, walletId: string): number {
     if (cursor.walletId !== walletId) throw new Error();
     return cursor.afterVersion;
   } catch {
-    throw new InvalidLedgerCursorException();
+    throw new WalletApplicationError(
+      WalletApplicationErrorCode.InvalidLedgerCursor,
+      'query',
+    );
   }
 }

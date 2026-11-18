@@ -7,9 +7,9 @@ import type {
   ReconciliationSnapshot,
 } from '../application/reconciliation-reader.js';
 import {
-  WalletReadError,
-  WalletReadErrorCode,
-} from '../application/wallet-read-error.js';
+  WalletApplicationError,
+  WalletApplicationErrorCode,
+} from '../application/wallet-application-error.js';
 
 type SnapshotRow = Omit<ReconciliationSnapshot, 'checkedAt'> & {
   checkedAt: Date | string;
@@ -48,10 +48,11 @@ export class MikroOrmReconciliationReader implements ReconciliationReader {
       return row ? { ...row, checkedAt: new Date(row.checkedAt) } : undefined;
     } catch (error) {
       const classification = classifyDatabaseError(error);
-      throw new WalletReadError(
+      throw new WalletApplicationError(
         classification.kind === 'transient'
-          ? WalletReadErrorCode.Unavailable
-          : WalletReadErrorCode.PersistenceFailure,
+          ? WalletApplicationErrorCode.Unavailable
+          : WalletApplicationErrorCode.PersistenceFailure,
+        'reconciliation',
         classification.code,
       );
     }

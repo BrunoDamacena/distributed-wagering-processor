@@ -1,3 +1,4 @@
+import { WalletHttpExceptionFilter } from './wallet-http-exception.filter.js';
 import {
   MetricsService,
   CounterName,
@@ -12,20 +13,15 @@ import {
   Res,
   StandardSchemaValidationPipe,
   UsePipes,
+  UseFilters,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { correlationId } from '../../common/http/correlation-id.js';
-import { WalletNotFoundException } from '../../common/exceptions/wallet-not-found.exception.js';
-import { InfrastructureUnavailableException } from '../../common/exceptions/infrastructure-unavailable.exception.js';
-import { FinancialPersistenceException } from '../../common/exceptions/financial-persistence.exception.js';
 import { ReconcileWalletService } from '../application/reconcile-wallet.service.js';
-import {
-  WalletReadError,
-  WalletReadErrorCode,
-} from '../application/wallet-read-error.js';
 import { walletIdSchema } from './wallet-query.schema.js';
 
 @Controller('wallets')
+@UseFilters(WalletHttpExceptionFilter)
 @UsePipes(new StandardSchemaValidationPipe())
 export class WalletReconciliationController {
   private readonly logger = new Logger(WalletReconciliationController.name);
@@ -41,39 +37,17 @@ export class WalletReconciliationController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const context = { walletId, correlationId: correlationId(response) };
-    try {
-      const result = await this.reconcile.execute(walletId);
-      this.metrics.increment(CounterName.ReconciliationChecks);
-      if (!result.consistent)
-        this.metrics.increment(CounterName.ReconciliationDiscrepancies);
-      const completion = {
-        event: 'wallet.reconciliation.completed',
-        ...context,
-        consistent: result.consistent,
-      };
-      if (result.consistent) this.logger.log(completion);
-      else this.logger.error(completion);
-      return result;
-    } catch (error) {
-      if (
-        error instanceof WalletReadError &&
-        error.code === WalletReadErrorCode.NotFound
-      )
-        throw new WalletNotFoundException();
-      this.logger.error({
-        event: 'wallet.reconciliation.failed',
-        ...context,
-        diagnosticCode:
-          error instanceof WalletReadError ? error.diagnosticCode : undefined,
-      });
-      if (
-        error instanceof WalletReadError &&
-        error.code === WalletReadErrorCode.Unavailable
-      )
-        throw new InfrastructureUnavailableException(
-          'Wallet reconciliation is temporarily unavailable',
-        );
-      throw new FinancialPersistenceException('Wallet reconciliation failed');
-    }
+    const result = await this.reconcile.execute(walletId);
+    this.metrics.increment(CounterName.ReconciliationChecks);
+    if (!result.consistent)
+      this.metrics.increment(CounterName.ReconciliationDiscrepancies);
+    const completion = {
+      event: 'wallet.reconciliation.completed',
+      ...context,
+      consistent: result.consistent,
+    };
+    if (result.consistent) this.logger.log(completion);
+    else this.logger.error(completion);
+    return result;
   }
 }

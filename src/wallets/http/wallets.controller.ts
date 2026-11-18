@@ -1,3 +1,4 @@
+import { WalletHttpExceptionFilter } from './wallet-http-exception.filter.js';
 import { WalletQueryService } from '../application/wallet-query.service.js';
 import {
   walletIdSchema,
@@ -14,6 +15,7 @@ import {
   Res,
   StandardSchemaValidationPipe,
   UsePipes,
+  UseFilters,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { correlationId } from '../../common/http/correlation-id.js';
@@ -24,6 +26,7 @@ import {
 } from './create-wallet.schema.js';
 
 @Controller('wallets')
+@UseFilters(WalletHttpExceptionFilter)
 @UsePipes(new StandardSchemaValidationPipe())
 export class WalletsController {
   constructor(
@@ -39,19 +42,15 @@ export class WalletsController {
   }
 
   @Get(':walletId')
-  get(
-    @Param('walletId', { schema: walletIdSchema }) walletId: string,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    return this.queries.getWallet(walletId, correlationId(response));
+  get(@Param('walletId', { schema: walletIdSchema }) walletId: string) {
+    return this.queries.getWallet(walletId);
   }
 
   @Get(':walletId/ledger')
   ledger(
     @Param('walletId', { schema: walletIdSchema }) walletId: string,
     @Query({ schema: ledgerQuerySchema }) query: LedgerQuery,
-    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.queries.getLedger(walletId, query, correlationId(response));
+    return this.queries.getLedger(walletId, query);
   }
 }

@@ -8,7 +8,10 @@ import {
   ledgerQuerySchema,
   walletIdSchema,
 } from '../src/wallets/http/wallet-query.schema.js';
-import { InvalidLedgerCursorException } from '../src/common/exceptions/invalid-ledger-cursor.exception.js';
+import {
+  WalletApplicationError,
+  WalletApplicationErrorCode as Code,
+} from '../src/wallets/application/wallet-application-error.js';
 
 describe('wallet query contracts', () => {
   test('uses numeric default/bounded limits and canonical wallet UUIDs', () => {
@@ -35,7 +38,7 @@ describe('wallet query contracts', () => {
       expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
       expect(decodeLedgerCursor(token, walletId)).toBe(position);
       expect(() => decodeLedgerCursor(token, randomUUID())).toThrow(
-        InvalidLedgerCursorException,
+        new WalletApplicationError(Code.InvalidLedgerCursor, 'query'),
       );
     }
   });
@@ -56,7 +59,7 @@ describe('wallet query contracts', () => {
       encode({ version: 1, walletId, afterVersion: 1, extra: true }),
     ]) {
       expect(() => decodeLedgerCursor(token, walletId)).toThrow(
-        InvalidLedgerCursorException,
+        new WalletApplicationError(Code.InvalidLedgerCursor, 'query'),
       );
     }
   });
