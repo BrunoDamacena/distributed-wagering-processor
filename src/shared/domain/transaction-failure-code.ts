@@ -10,6 +10,7 @@ export enum TransactionFailureCode {
   ReferenceNotProcessed = 'REFERENCE_NOT_PROCESSED',
   ReferenceAmountMismatch = 'REFERENCE_AMOUNT_MISMATCH',
   ReferenceAlreadyReversed = 'REFERENCE_ALREADY_REVERSED',
+  ReferenceExpired = 'REFERENCE_EXPIRED',
   ReferenceNotFound = 'REFERENCE_NOT_FOUND',
   InfrastructureFailure = 'INFRASTRUCTURE_FAILURE',
 }

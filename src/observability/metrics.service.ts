@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 
 export enum CounterName {
+  ReferenceAttempts = 'reference_retry_attempts_total',
+  ReferenceProcessed = 'reference_retry_processed_total',
+  ReferenceRejected = 'reference_retry_rejected_total',
+  ReferenceExpired = 'reference_retry_expired_total',
+  ReferenceFailures = 'reference_retry_failures_total',
+
   OutboxPublished = 'outbox_events_published_total',
   OutboxRetries = 'outbox_publication_retries_total',
   OutboxLeaseLost = 'outbox_lease_lost_total',
@@ -19,6 +25,14 @@ export enum CounterName {
   ReconciliationDiscrepancies = 'wallet_reconciliation_discrepancies_total',
 }
 const descriptions: Record<CounterName, string> = {
+  [CounterName.ReferenceAttempts]: 'Committed reference reprocessing attempts.',
+  [CounterName.ReferenceProcessed]:
+    'Pending references resolved to processed transactions.',
+  [CounterName.ReferenceRejected]: 'Pending references finalized as rejected.',
+  [CounterName.ReferenceExpired]: 'Pending references rejected at their TTL.',
+  [CounterName.ReferenceFailures]:
+    'Rolled-back reference retry or polling failures.',
+
   [CounterName.OutboxPublished]:
     'Events marked published after confirmed SQS send.',
   [CounterName.OutboxRetries]:

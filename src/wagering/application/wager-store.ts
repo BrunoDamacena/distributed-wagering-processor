@@ -12,7 +12,7 @@ import type { WagerCommand } from './wager-command.js';
 export const WAGER_STORE = Symbol('WAGER_STORE');
 export interface ReferenceSchedule {
   attempts: number;
-  nextAttemptAt: Date;
+  nextAttemptAt: Date | null;
   expiresAt: Date;
 }
 export interface WagerSession {

@@ -31,14 +31,14 @@ import {
 test('real financial migrations run up / down / up and restore all tables and enforcement', async () => {
   const f = await createFinancialFixture();
   try {
-    expect(await f.orm.migrator.getExecuted()).toHaveLength(2);
+    expect(await f.orm.migrator.getExecuted()).toHaveLength(3);
     await f.orm.migrator.down({ to: 0 });
     const absent = await f.orm.em
       .getConnection()
       .execute('select to_regclass(?)::text as name', [`${f.schema}.wallets`]);
     expect(absent[0]?.name).toBeNull();
     await f.orm.migrator.up();
-    expect(await f.orm.migrator.getExecuted()).toHaveLength(2);
+    expect(await f.orm.migrator.getExecuted()).toHaveLength(3);
     const wallet = await f.open('0');
     await rejects(
       () =>

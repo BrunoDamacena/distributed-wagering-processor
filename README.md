@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. The inbound SQS consumer and persistent inbox are implemented; the transactional outbox publisher is implemented; automatic reference retries are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. The inbound SQS consumer and persistent inbox are implemented; the transactional outbox publisher is implemented; durable pending-reference retry and expiry are implemented.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -13,7 +13,11 @@ Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment 
 ## Run the application
 
 ```bash
-docker compose up --build -d --wait
+SQS_CONSUMER_ENABLED=false OUTBOX_PUBLISHER_ENABLED=false REFERENCE_RETRY_ENABLED=false \
+  docker compose up --build -d --wait
+docker compose exec api bun run db:migration:up
+SQS_CONSUMER_ENABLED=true OUTBOX_PUBLISHER_ENABLED=true REFERENCE_RETRY_ENABLED=true \
+  docker compose up -d --wait api
 ```
 
 The default setup starts the API, PostgreSQL, and LocalStack together. LocalStack automatically provisions the request FIFO, its DLQ, and the integration event FIFO. PostgreSQL data persists in a named volume; emulator queues are recreated when LocalStack is replaced.
@@ -66,7 +70,7 @@ This retains PostgreSQL data. `docker compose down -v` deliberately deletes loca
 ## Current limitations
 
 - Authentication is explicitly deferred. `AuthModule` enforces a dummy shared bearer token; it does not verify provider identity. The provider identity port remains available for external IdP integration.
-- Automatic pending-reference retries/expiry remain pending; accepted reference-dependent operations currently retain their durable pending state.
+- Final acceptance/delivery checks and the versioned architecture write-up remain outstanding.
 - HTTP-wide business/latency metrics and lock-conflict metrics remain pending. Queue, reconciliation and outbox metrics plus worker drain are implemented.
 - Compose credentials and loopback bindings are intended for local evaluation.
 
@@ -130,7 +134,7 @@ These objects validate in-memory operations and return ledger changes for atomic
 
 ### Financial schema rollout
 
-Two real migrations now create the monetary domain, five application tables and database enforcement. The first creates structure; the second installs history protections and deferred consistency checks. Rebuild the image and apply the complete batch before exercising future wallet endpoints:
+The initial two migrations create the monetary domain, five application tables and database enforcement. A third migration adds the REFERENCE_EXPIRED failure code. The first creates structure; the second installs history protections and deferred consistency checks. Rebuild the image and apply the complete batch before exercising future wallet endpoints:
 
 ```bash
 docker compose up --build -d --wait
@@ -225,7 +229,7 @@ Errors: 400 for malformed wallet UUIDs, query parameters or invalid/cross-wallet
 
 ## Submit and query a wager
 
-Rebuild the API after these source changes (`docker compose up --build -d --wait`). No new migrations are introduced by this slice. Use the wallet and player IDs from wallet creation:
+Rebuild the API and apply pending migrations before enabling workers; see the rollout steps under pending-reference recovery below. Use the wallet and player IDs from wallet creation:
 
 ```bash
 curl -i http://localhost:3000/wagering/transactions \
@@ -240,7 +244,7 @@ A funded BET returns 200 with `{ transactionId, status: "PROCESSED", balance: { 
 
 Kinds are BET, WIN, LOSS, REFUND and ROLLBACK. LOSS changes no balance. REFUND and ROLLBACK require `referenceExternalTransactionId`; WIN may supply one. References are scoped to the provider and must match wallet/player/currency/round. Reversals require the original amount. REFUND reverses BET; ROLLBACK reverses BET, WIN or REFUND. Each reference permits one successful REFUND and one successful ROLLBACK, with permanently consumed successful slots.
 
-Business rejections return 422 with a stable `failureCode` and stored balance/version. Missing/nonterminal references return 202 PENDING_REFERENCE with no balance effect. Retry schedule and expiry are durable, but the reference retry worker is not implemented yet; pending transactions do not automatically complete in this slice. Events commit to the outbox and the publisher delivers them to SQS after commit.
+Business rejections return 422 with a stable `failureCode` and stored balance/version. Missing/nonterminal references return 202 PENDING_REFERENCE with no balance effect. The reference worker retries automatically with durable backoff and a 15-minute TTL; expiry is a terminal REFERENCE_EXPIRED rejection. Events commit to the outbox and the publisher delivers them to SQS after commit.
 
 ```bash
 curl -i -H 'Authorization: Bearer local-dev-token' \
@@ -320,7 +324,7 @@ Each delivery starts with 60 seconds visibility, extended every 20 seconds while
 
 `GET /metrics` now includes `sqs_requests_*` counters for deliveries, duplicates, scheduled retries, confirmed application DLQ sends and outcome statuses. These count delivery attempts, including replays, and remain per process. Broker-managed redrives are not included in the application DLQ-send counter. The remaining processing-latency, lock and outbox metrics are still pending. Logs omit message bodies, receipt handles and raw SDK/database errors.
 
-Outbox events are published automatically by the relay described below. Pending references still await the automatic resolution worker.
+Outbox events are published automatically by the relay described below. Pending references are retried automatically by the worker described below.
 
 
 ## Publish committed events from the outbox
@@ -350,3 +354,34 @@ docker compose exec localstack awslocal sqs receive-message \
 Protected `/metrics` adds `outbox_events_published_total`, `outbox_publication_retries_total`, `outbox_lease_lost_total` and `outbox_worker_failures_total`. They are per-process counters. Gauges `outbox_pending_events` and `outbox_oldest_pending_age_seconds` describe the shared database backlog: do not sum them across replicas. `outbox_stats_last_success_timestamp_seconds` indicates freshness (zero means no successful snapshot yet); stale gauges during a database outage do not indicate recovery.
 
 Tests create disposable event queues/schemas, run two independent publisher processes, verify uncommitted events cannot publish, check expired/stale claims and SQS recovery, and kill dedicated child processes before send and after send/before settlement. Test-controlled lease expiry avoids waiting 30 seconds while exercising the same database expiry predicates. Stable IDs and broker-window deduplication are verified; downstream deduplication outside that window remains the subscriber's responsibility.
+
+
+## Recover pending references automatically
+
+`REFERENCE_RETRY_ENABLED=true` (default) starts two database polling slots per process. This slice adds **Migration20261118000100**, which extends the allowed failure codes with `REFERENCE_EXPIRED`. Apply it before enabling the new worker:
+
+```bash
+SQS_CONSUMER_ENABLED=false OUTBOX_PUBLISHER_ENABLED=false REFERENCE_RETRY_ENABLED=false \
+  docker compose up --build -d --wait
+docker compose exec api bun run db:migration:up
+docker compose exec api bun run db:migration:check
+SQS_CONSUMER_ENABLED=true OUTBOX_PUBLISHER_ENABLED=true REFERENCE_RETRY_ENABLED=true \
+  docker compose up -d --wait api
+```
+
+Stop/disable other replicas during the migration rollout as well. The third migration can roll down on data that uses only the previous codes. If terminal REFERENCE_EXPIRED history already exists, down intentionally fails transactionally: the application never rewrites or deletes immutable history to force a downgrade. Inspect data/compatibility before rolling back that schema change.
+
+A REFUND, ROLLBACK or reference-bearing WIN arriving first remains PENDING_REFERENCE under its original identity. The worker selects due work, locks the wallet first with SKIP LOCKED, locks/rechecks the transaction, and executes the same financial operation used by HTTP/SQS. Schedule, result, wallet, ledger and outbox changes commit together. There is no external I/O inside this transaction and no separate recoverable lease is needed; process death rolls back and releases database locks.
+
+The initial retry is due after one second. Still-missing/nonterminal references advance persisted delays to 2/4/8/16/32/60 seconds, capped at one minute and at the original expiry. Background attempts increment the stored reference_attempts; client replays do not. Waiting attempts create no additional pending-reference events and do not modify a finalized SQS inbox.
+
+The TTL is **15 minutes from original pending acceptance** and never resets. At or after expiry, REJECTED/REFERENCE_EXPIRED wins even if a usable reference has since arrived; its balance snapshot and rejection event commit without moving money. Downtime counts toward TTL. Before expiry, a newly processed reference can resolve the operation; an invalid context/kind/amount or a terminally failed/rejected reference produces the corresponding ordinary business rejection. Successful reversal uniqueness is still enforced per reference/kind. Rejected/expired attempts consume no successful reversal slot.
+
+Poll the existing transaction lookup to observe completion. Terminal success/rejection returns its stored original result on later replay. You can query schedule/audit fields directly:
+
+```bash
+docker compose exec postgres psql -U wagering -d wagering -c \
+  "SELECT id, status, failure_code, reference_attempts, next_reference_attempt_at, reference_expires_at FROM wager_transactions WHERE reference_expires_at IS NOT NULL ORDER BY created_at;"
+```
+
+Terminal transitions clear next_reference_attempt_at while retaining expiry and attempts for audit. After restart, workers select the same durable rows; a failed database/outbox write rolls back financial effects and schedule together. Shutdown stops polling and drains active transactions. Metrics include `reference_retry_attempts_total`, `reference_retry_processed_total`, `reference_retry_rejected_total`, `reference_retry_expired_total` and `reference_retry_failures_total`; they are per-process counters, with attempts counted after commit. Failed/rolled-back work is counted separately.
