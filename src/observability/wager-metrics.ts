@@ -1,3 +1,4 @@
+import { metricHeader, metricSample } from './prometheus-format.js';
 import {
   WagerIngress,
   WagerAttemptOutcome,
@@ -137,34 +138,48 @@ export class WagerMetrics {
     this.histograms.set(ingress, histogram);
   }
   render(): string {
-    const lines: string[] = [];
-    for (const name of Object.values(WagerMetricName)) {
-      lines.push(
-        `# HELP ${name} ${help[name]}`,
-        `# TYPE ${name} ${name === WagerMetricName.Duration ? 'histogram' : 'counter'}`,
-      );
-      for (const ingress of Object.values(WagerIngress)) {
-        if (name === WagerMetricName.Duration) {
-          const histogram = this.histograms.get(ingress);
-          BUCKETS.forEach((bound, index) =>
-            lines.push(
-              `${sample(`${name}_bucket`, ingress, ['le', String(bound)])} ${histogram?.buckets[index] ?? 0n}`,
-            ),
-          );
-          lines.push(
-            `${sample(`${name}_bucket`, ingress, ['le', '+Inf'])} ${histogram?.count ?? 0n}`,
-            `${sample(`${name}_sum`, ingress)} ${histogram?.sum ?? 0}`,
-            `${sample(`${name}_count`, ingress)} ${histogram?.count ?? 0n}`,
-          );
-          continue;
-        }
-        const labels = counterLabels(name);
-        for (const label of labels) {
-          const key = sample(name, ingress, label);
-          lines.push(`${key} ${this.counters.get(key) ?? 0n}`);
-        }
+    const lines = Object.values(WagerMetricName).flatMap((name) =>
+      name === WagerMetricName.Duration
+        ? this.renderHistogram()
+        : this.renderCounter(name),
+    );
+    return lines.join('\n') + '\n';
+  }
+
+  private renderCounter(name: WagerMetricName): string[] {
+    const lines = metricHeader(name, help[name], 'counter');
+    const labels = counterLabels(name);
+    for (const ingress of Object.values(WagerIngress)) {
+      for (const label of labels) {
+        const key = sample(name, ingress, label);
+        lines.push(metricSample(key, this.counters.get(key) ?? 0n));
       }
     }
-    return lines.join('\n') + '\n';
+    return lines;
+  }
+
+  private renderHistogram(): string[] {
+    const name = WagerMetricName.Duration;
+    const lines = metricHeader(name, help[name], 'histogram');
+    for (const ingress of Object.values(WagerIngress)) {
+      const histogram = this.histograms.get(ingress);
+      BUCKETS.forEach((bound, index) =>
+        lines.push(
+          metricSample(
+            sample(`${name}_bucket`, ingress, ['le', String(bound)]),
+            histogram?.buckets[index] ?? 0n,
+          ),
+        ),
+      );
+      lines.push(
+        metricSample(
+          sample(`${name}_bucket`, ingress, ['le', '+Inf']),
+          histogram?.count ?? 0n,
+        ),
+        metricSample(sample(`${name}_sum`, ingress), histogram?.sum ?? 0),
+        metricSample(sample(`${name}_count`, ingress), histogram?.count ?? 0n),
+      );
+    }
+    return lines;
   }
 }

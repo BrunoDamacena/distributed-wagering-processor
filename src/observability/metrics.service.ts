@@ -1,3 +1,4 @@
+import { metricHeader, metricSample } from './prometheus-format.js';
 import { WagerMetrics } from './wager-metrics.js';
 import type {
   WagerTelemetry,
@@ -103,20 +104,16 @@ export class MetricsService implements WagerTelemetry {
     this.counters.set(name, (this.counters.get(name) ?? 0n) + 1n);
   }
   render(): string {
+    const counters = Object.values(CounterName).flatMap((name) => [
+      ...metricHeader(name, descriptions[name], 'counter'),
+      metricSample(name, this.counters.get(name) ?? 0n),
+    ]);
+    const gauges = Object.values(GaugeName).flatMap((name) => [
+      ...metricHeader(name, gaugeDescriptions[name], 'gauge'),
+      metricSample(name, this.gauges.get(name) ?? 0),
+    ]);
     return (
-      Object.values(CounterName)
-        .map(
-          (name) =>
-            `# HELP ${name} ${descriptions[name]}\n# TYPE ${name} counter\n${name} ${this.counters.get(name) ?? 0n}\n`,
-        )
-        .join('') +
-      Object.values(GaugeName)
-        .map(
-          (name) =>
-            `# HELP ${name} ${gaugeDescriptions[name]}\n# TYPE ${name} gauge\n${name} ${this.gauges.get(name) ?? 0}\n`,
-        )
-        .join('') +
-      this.wagerMetrics.render()
+      [...counters, ...gauges].join('\n') + '\n' + this.wagerMetrics.render()
     );
   }
 }
