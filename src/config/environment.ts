@@ -1,4 +1,7 @@
 export function validateEnvironment(env: Record<string, string | undefined>) {
+  const consumerEnabled = env.SQS_CONSUMER_ENABLED ?? 'true';
+  if (!['true', 'false'].includes(consumerEnabled))
+    throw new Error('SQS_CONSUMER_ENABLED must be true or false');
   const port = String(env.PORT ?? '3000');
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535');
@@ -46,6 +49,7 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
     ...defaults,
     ...env,
     NODE_ENV: nodeEnv,
+    SQS_CONSUMER_ENABLED: consumerEnabled === 'true',
     PORT: Number(port),
     DATABASE_URL: databaseUrl,
   };

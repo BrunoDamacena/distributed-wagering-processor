@@ -1,3 +1,7 @@
+import type {
+  InboxIdentity,
+  InboxMessage,
+} from '../../messaging/domain/inbox-message.js';
 import type { Wallet } from '../../wallets/domain/wallet.js';
 import type { WalletLedgerEntry } from '../../wallets/domain/wallet-ledger-entry.js';
 import type { WagerTransaction } from '../domain/wager-transaction.js';
@@ -12,6 +16,8 @@ export interface ReferenceSchedule {
   expiresAt: Date;
 }
 export interface WagerSession {
+  receiveInbox(identity: InboxIdentity): Promise<InboxMessage>;
+  persistInbox(message: InboxMessage): Promise<void>;
   readonly wallet: Wallet;
   readonly now: Date;
   findIdentity(command: WagerCommand): Promise<WagerTransaction[]>;

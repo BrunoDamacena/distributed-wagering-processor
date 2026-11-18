@@ -1,26 +1,18 @@
-import { Injectable, OnApplicationShutdown } from '@nestjs/common';
+import { SqsClientService } from './sqs-client.service.js';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  SQSClient,
-  GetQueueUrlCommand,
-  GetQueueAttributesCommand,
-} from '@aws-sdk/client-sqs';
+import { GetQueueAttributesCommand } from '@aws-sdk/client-sqs';
 import { MikroORM } from '@mikro-orm/postgresql';
 
 @Injectable()
-export class DependenciesService implements OnApplicationShutdown {
-  private readonly sqs: SQSClient;
+export class DependenciesService {
   private readonly queues: string[];
 
   constructor(
     config: ConfigService,
     private readonly orm: MikroORM,
+    private readonly sqs: SqsClientService,
   ) {
-    this.sqs = new SQSClient({
-      region: config.getOrThrow<string>('AWS_REGION'),
-      endpoint: config.get<string>('SQS_ENDPOINT'),
-      maxAttempts: 1,
-    });
     this.queues = [
       'SQS_REQUEST_QUEUE_NAME',
       'SQS_DLQ_NAME',
@@ -36,12 +28,8 @@ export class DependenciesService implements OnApplicationShutdown {
     const abortSignal = AbortSignal.timeout(2000);
     await Promise.all(
       this.queues.map(async (QueueName) => {
-        const { QueueUrl } = await this.sqs.send(
-          new GetQueueUrlCommand({ QueueName }),
-          { abortSignal },
-        );
-        if (!QueueUrl) throw new Error('Queue unavailable');
-        await this.sqs.send(
+        const QueueUrl = await this.sqs.queueUrl(QueueName, abortSignal);
+        await this.sqs.client.send(
           new GetQueueAttributesCommand({
             QueueUrl,
             AttributeNames: ['QueueArn'],
@@ -50,9 +38,5 @@ export class DependenciesService implements OnApplicationShutdown {
         );
       }),
     );
-  }
-
-  onApplicationShutdown(): void {
-    this.sqs.destroy();
   }
 }

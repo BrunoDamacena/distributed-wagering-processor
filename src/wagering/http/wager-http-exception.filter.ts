@@ -14,6 +14,10 @@ import {
 import { correlationId } from '../../common/http/correlation-id.js';
 
 const responses: Record<Code, { status: number; message: string }> = {
+  [Code.InboxPayloadConflict]: {
+    status: HttpStatus.CONFLICT,
+    message: 'Message identity conflicts with an existing delivery',
+  },
   [Code.InvalidRequest]: {
     status: HttpStatus.BAD_REQUEST,
     message: 'Invalid wager request or missing Idempotency-Key',

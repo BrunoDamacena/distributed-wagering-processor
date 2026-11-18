@@ -1,3 +1,4 @@
+import { MessagingModule } from './messaging/messaging.module.js';
 import { WageringModule } from './wagering/wagering.module.js';
 import { WalletsModule } from './wallets/wallets.module.js';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
@@ -18,6 +19,7 @@ import { RequestLoggingMiddleware } from './observability/request-logging.middle
     HealthModule,
     WalletsModule,
     WageringModule,
+    MessagingModule,
   ],
 })
 export class AppModule implements NestModule {

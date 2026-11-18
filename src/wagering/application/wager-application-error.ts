@@ -1,4 +1,5 @@
 export enum WagerApplicationErrorCode {
+  InboxPayloadConflict = 'INBOX_PAYLOAD_CONFLICT',
   InvalidRequest = 'INVALID_WAGER_REQUEST',
   WalletNotFound = 'WALLET_NOT_FOUND',
   TransactionNotFound = 'TRANSACTION_NOT_FOUND',

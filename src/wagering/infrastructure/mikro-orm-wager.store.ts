@@ -1,8 +1,10 @@
+import { InboxMessage } from '../../messaging/domain/inbox-message.js';
 import { Injectable } from '@nestjs/common';
 import { LockMode } from '@mikro-orm/core';
 import { MikroORM, type EntityManager } from '@mikro-orm/postgresql';
 import type { FilterQuery } from '@mikro-orm/core';
 import {
+  InboxSchema,
   WalletSchema,
   WagerSchema,
   LedgerSchema,
@@ -61,6 +63,45 @@ export class MikroOrmWagerStore implements WagerStore {
         const session: WagerSession = {
           wallet,
           now,
+          receiveInbox: async (identity) => {
+            InboxMessage.receive({ ...identity, receivedAt: now });
+            await em
+              .createQueryBuilder(InboxSchema)
+              .insert({
+                ...identity,
+                receivedAt: now,
+                processedAt: null,
+                transactionId: null,
+                outcome: null,
+              })
+              .onConflict()
+              .ignore()
+              .execute();
+            const row = await em.findOneOrFail(InboxSchema, {
+              consumerName: identity.consumerName,
+              messageId: identity.messageId,
+            });
+            return InboxMessage.rehydrate({
+              ...row,
+              processedAt: row.processedAt ?? undefined,
+              transactionId: row.transactionId ?? undefined,
+              outcome: row.outcome ?? undefined,
+            });
+          },
+          persistInbox: async (message) => {
+            await em.nativeUpdate(
+              InboxSchema,
+              {
+                consumerName: message.consumerName,
+                messageId: message.messageId,
+              },
+              {
+                processedAt: message.processedAt,
+                outcome: message.outcome,
+                transactionId: message.transactionId ?? null,
+              },
+            );
+          },
           findIdentity: async (command) => {
             const rows = await em.find(WagerSchema, {
               $or: [

@@ -1,6 +1,6 @@
 # Distributed Wagering Processor
 
-NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. Messaging workers are next.
+NestJS modular monolith. The current implementation includes infrastructure, application foundations, and the core financial domain classes. Wallet creation, wallet/ledger queries, shared wager processing and transaction lookups are implemented. Wallet reconciliation and protected reconciliation metrics are also available. The inbound SQS consumer and persistent inbox are implemented; outbox publication and reference retry workers are next.
 
 Read the [Tech Design Document](docs/TECH_DESIGN.md) for boundaries, deployment topology, health behavior, authentication deferral and delivery checkpoints. [ARCHITECTURE.md](docs/ARCHITECTURE.md) tracks the broader architecture.
 
@@ -289,3 +289,35 @@ curl -H 'Authorization: Bearer local-dev-token' http://localhost:3000/metrics
 ```
 
 The protected endpoint returns Prometheus text counters: `wallet_reconciliation_checks_total` and `wallet_reconciliation_discrepancies_total`. Each completed check increments the first; a mismatch also increments the second. Failed requests are excluded. Counters are per process, reset on restart, and must be scraped from every replica and aggregated externally. They are observability data, not financial or idempotency state. Other challenge business metrics remain pending with the workers.
+
+
+## Process requests through SQS
+
+The API also starts four inbound polling slots per process by default. Rebuild with `docker compose up --build -d --wait`. Set `SQS_CONSUMER_ENABLED=false` to run HTTP without the inbound worker (for Compose: `SQS_CONSUMER_ENABLED=false docker compose up --build -d --wait`). Migrations remain an explicit deployment step; no new migrations are added by this slice.
+
+Get the request queue URL, then use the returned value below. Replace wallet/player placeholders with an existing wallet and its owner:
+
+```bash
+docker compose exec localstack awslocal sqs get-queue-url \
+  --queue-name wager-transactions.fifo
+
+docker compose exec localstack awslocal sqs send-message \
+  --queue-url '<returned-request-queue-url>' \
+  --message-group-id '<wallet-id>' \
+  --message-deduplication-id 'example-sqs-delivery-1' \
+  --message-body '{"messageId":"example-message-1","type":"WagerTransactionRequested","occurredAt":"2026-11-17T12:00:00Z","correlationId":"sqs-example","data":{"providerId":"provider-a","externalTransactionId":"sqs-bet-1","idempotencyKey":"provider-a:sqs-bet-1","walletId":"<wallet-id>","playerId":"<player-id>","roundId":"round-1","gameId":"game-1","kind":"BET","money":{"amount":"25.00","currency":"BRL"}}}'
+```
+
+The FIFO group must identify the command's wallet UUID. The envelope's `messageId` is the durable inbox identity within consumer `wager-requests-v1`; the SQS broker MessageId and receipt handle serve transport purposes. The operation's `idempotencyKey` is still mandatory inside `data`. To demonstrate database deduplication, send the same envelope with a different `--message-deduplication-id`; reusing that transport ID can make SQS suppress the duplicate before it reaches the application.
+
+Query `GET /providers/provider-a/wagering/transactions/sqs-bet-1`, the wallet ledger, and the reconciliation endpoint to inspect the result. HTTP and SQS use the same processor and operation identity rules.
+
+Inbox acceptance/finalization commits with the financial transaction, ledger and outbox. Repeated message IDs with the same normalized command replay without modifying the finalized inbox. A different message ID for the same operation creates a REPLAY inbox. Changed command/key under an existing message ID goes to the DLQ; changed operation identity under a new message ID records a CONFLICT inbox before DLQ handling. Transport timestamps and correlation IDs do not change the business hash.
+
+Processed operations, business rejections and durable pending-reference outcomes are acknowledged only after commit. Transient database/pool failures retry with visibility backoff (2, 4, 8, 16, then 30 seconds maximum), with five deliveries before DLQ handling. The request queue's redrive policy is an additional safety net. Invalid envelopes/groups, operation conflicts and unexpected persistence failures are permanent DLQ paths. DLQ send precedes source deletion; a DLQ or acknowledgement outage leaves the source retryable. DLQ copies may duplicate after a crash and must be handled idempotently by any later tooling. A permanently failing processing attempt does not create an artificial FAILED financial row; its rolled-back attempt remains inspectable through the DLQ.
+
+Each delivery starts with 60 seconds visibility, extended every 20 seconds while active. Shutdown cancels polling and drains known active work before database/SQS clients close; a delivery returned during shutdown is released. If a cancelled receive or lost network response hides a message without returning its receipt handle, recovery waits for visibility expiry. A force-killed process also recovers through visibility and the durable inbox/operation keys.
+
+`GET /metrics` now includes `sqs_requests_*` counters for deliveries, duplicates, scheduled retries, confirmed application DLQ sends and outcome statuses. These count delivery attempts, including replays, and remain per process. Broker-managed redrives are not included in the application DLQ-send counter. The remaining processing-latency, lock and outbox metrics are still pending. Logs omit message bodies, receipt handles and raw SDK/database errors.
+
+Outbox events are still stored without automatic publication; pending references are still stored without automatic resolution. Those durable workers are the next slices.

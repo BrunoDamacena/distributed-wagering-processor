@@ -4,6 +4,7 @@ export enum DomainErrorCode {
   InvalidCurrency = 'INVALID_CURRENCY',
   InvalidDate = 'INVALID_DATE',
   InvalidFailureCode = 'INVALID_FAILURE_CODE',
+  InvalidInboxState = 'INVALID_INBOX_STATE',
   InvalidIdentifier = 'INVALID_IDENTIFIER',
   InvalidLedgerDirection = 'INVALID_LEDGER_DIRECTION',
   InvalidLedgerEntry = 'INVALID_LEDGER_ENTRY',

@@ -1,3 +1,4 @@
+import type { InboxOutcome } from '../../messaging/domain/inbox-message.js';
 import { EntitySchema, Type } from '@mikro-orm/core';
 import { TransactionFailureCode } from '../../shared/domain/transaction-failure-code.js';
 import {
@@ -84,7 +85,7 @@ export interface InboxRecord {
   messageId: string;
   payloadHash: string;
   transactionId: string | null;
-  outcome: 'ACCEPTED' | 'REPLAY' | 'CONFLICT' | null;
+  outcome: InboxOutcome | null;
   receivedAt: Date;
   processedAt: Date | null;
 }
