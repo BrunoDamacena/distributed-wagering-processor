@@ -15,6 +15,13 @@ export interface ReferenceSchedule {
   nextAttemptAt: Date | null;
   expiresAt: Date;
 }
+export interface WagerOutcome {
+  transaction: WagerTransaction;
+  correlationId: string;
+  entry?: WalletLedgerEntry;
+  events: IntegrationEvent<object>[];
+  schedule?: ReferenceSchedule;
+}
 export interface WagerSession {
   receiveInbox(identity: InboxIdentity): Promise<InboxMessage>;
   persistInbox(message: InboxMessage): Promise<void>;
@@ -30,13 +37,7 @@ export interface WagerSession {
     externalId: string,
   ): Promise<WagerTransaction | undefined>;
   isReversed(referenceId: string, kind: WagerTransactionKind): Promise<boolean>;
-  persistOutcome(input: {
-    transaction: WagerTransaction;
-    correlationId: string;
-    entry?: WalletLedgerEntry;
-    events: IntegrationEvent<object>[];
-    schedule?: ReferenceSchedule;
-  }): Promise<void>;
+  persistOutcome(input: WagerOutcome): Promise<void>;
 }
 export interface WagerStore {
   withLockedWallet<T>(

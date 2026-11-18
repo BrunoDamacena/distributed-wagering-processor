@@ -2,7 +2,10 @@ import type {
   ReferenceRetryStore,
   PendingReferenceWork,
 } from '../application/reference-retry-store.js';
-import { InboxMessage } from '../../messaging/domain/inbox-message.js';
+import {
+  InboxMessage,
+  type InboxIdentity,
+} from '../../messaging/domain/inbox-message.js';
 import { Injectable } from '@nestjs/common';
 import { LockMode, raw, type FilterQuery } from '@mikro-orm/core';
 import { MikroORM, type EntityManager } from '@mikro-orm/postgresql';
@@ -25,8 +28,17 @@ import { eventToOutbox } from '../../database/persistence/outbox-mapper.js';
 import { classifyDatabaseError } from '../../database/database-error.js';
 import { DomainError } from '../../shared/domain/domain-error.js';
 import type { WagerTransaction } from '../domain/wager-transaction.js';
-import { WagerTransactionStatus as Status } from '../domain/wager-types.js';
-import type { WagerStore, WagerSession } from '../application/wager-store.js';
+import type { Wallet } from '../../wallets/domain/wallet.js';
+import type { WagerCommand } from '../application/wager-command.js';
+import {
+  WagerTransactionStatus as Status,
+  type WagerTransactionKind,
+} from '../domain/wager-types.js';
+import type {
+  WagerStore,
+  WagerSession,
+  WagerOutcome,
+} from '../application/wager-store.js';
 import {
   WagerApplicationError,
   WagerApplicationErrorCode as ErrorCode,
@@ -120,119 +132,163 @@ export class MikroOrmWagerStore implements WagerStore, ReferenceRetryStore {
         em.getTransactionContext(),
       );
     const now = new Date(clock!.now);
-    const metadata = (correlationId: string) => ({
+    return {
+      wallet,
+      now,
+      receiveInbox: (identity) => this.receiveInbox(em, identity, now),
+      persistInbox: (message) => this.persistInbox(em, message),
+      findIdentity: (command) => this.findIdentity(em, command),
+      reserve: (transaction, correlationId) =>
+        this.reserve(em, transaction, correlationId, now),
+      findReference: (providerId, externalId) =>
+        this.findReference(em, providerId, externalId),
+      isReversed: (referenceId, kind) => this.isReversed(em, referenceId, kind),
+      persistOutcome: (input) => this.persistOutcome(em, wallet, now, input),
+    };
+  }
+
+  private async receiveInbox(
+    em: EntityManager,
+    identity: InboxIdentity,
+    now: Date,
+  ): Promise<InboxMessage> {
+    const message = InboxMessage.receive({ ...identity, receivedAt: now });
+    await em
+      .createQueryBuilder(InboxSchema)
+      .insert({
+        consumerName: message.consumerName,
+        messageId: message.messageId,
+        payloadHash: message.payloadHash,
+        receivedAt: message.receivedAt,
+        processedAt: null,
+        transactionId: null,
+        outcome: null,
+      })
+      .onConflict()
+      .ignore()
+      .execute();
+    const row = await em.findOneOrFail(InboxSchema, {
+      consumerName: message.consumerName,
+      messageId: message.messageId,
+    });
+    return InboxMessage.rehydrate({
+      ...row,
+      processedAt: row.processedAt ?? undefined,
+      transactionId: row.transactionId ?? undefined,
+      outcome: row.outcome ?? undefined,
+    });
+  }
+
+  private async persistInbox(
+    em: EntityManager,
+    message: InboxMessage,
+  ): Promise<void> {
+    await em.nativeUpdate(
+      InboxSchema,
+      { consumerName: message.consumerName, messageId: message.messageId },
+      {
+        processedAt: message.processedAt,
+        outcome: message.outcome,
+        transactionId: message.transactionId ?? null,
+      },
+    );
+  }
+
+  private async findIdentity(
+    em: EntityManager,
+    command: WagerCommand,
+  ): Promise<WagerTransaction[]> {
+    const rows = await em.find(WagerSchema, {
+      $or: [
+        { idempotencyKey: command.idempotencyKey },
+        {
+          providerId: command.providerId,
+          externalTransactionId: command.externalTransactionId,
+        },
+      ],
+    });
+    return Promise.all(rows.map((row) => this.hydrate(em, row)));
+  }
+
+  private async reserve(
+    em: EntityManager,
+    transaction: WagerTransaction,
+    correlationId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const rows = await em
+      .createQueryBuilder(WagerSchema)
+      .insert(wagerToRecord(transaction, this.metadata(correlationId, now)))
+      .onConflict()
+      .ignore()
+      .returning('id')
+      .execute<{ id: string }[]>('all');
+    return rows.length === 1;
+  }
+
+  private async findReference(
+    em: EntityManager,
+    providerId: string,
+    externalTransactionId: string,
+  ): Promise<WagerTransaction | undefined> {
+    const row = await em.findOne(WagerSchema, {
+      providerId,
+      externalTransactionId,
+    });
+    return row ? this.hydrate(em, row) : undefined;
+  }
+
+  private async isReversed(
+    em: EntityManager,
+    referenceTransactionId: string,
+    kind: WagerTransactionKind,
+  ): Promise<boolean> {
+    return (
+      (await em.count(WagerSchema, {
+        referenceTransactionId,
+        kind,
+        status: Status.Processed,
+      })) > 0
+    );
+  }
+
+  private async persistOutcome(
+    em: EntityManager,
+    wallet: Wallet,
+    now: Date,
+    input: WagerOutcome,
+  ): Promise<void> {
+    if (input.entry) {
+      await em.nativeUpdate(WalletSchema, wallet.id, {
+        balance: wallet.balance.toString(),
+        version: wallet.version,
+        updatedAt: wallet.updatedAt,
+      });
+      await em.insert(LedgerSchema, ledgerToRecord(input.entry));
+    }
+    const state = wagerToRecord(input.transaction, {
+      ...this.metadata(input.correlationId, now),
+      ...(input.schedule
+        ? {
+            referenceAttempts: input.schedule.attempts,
+            nextReferenceAttemptAt: input.schedule.nextAttemptAt,
+            referenceExpiresAt: input.schedule.expiresAt,
+          }
+        : {}),
+    });
+    await em.nativeUpdate(WagerSchema, input.transaction.id, state);
+    for (const event of input.events)
+      await em.insert(OutboxSchema, eventToOutbox(event, input.transaction.id));
+  }
+
+  private metadata(correlationId: string, now: Date) {
+    return {
       correlationId,
       updatedAt: now,
       referenceAttempts: 0,
       nextReferenceAttemptAt: null,
       referenceExpiresAt: null,
-    });
-    const hydrate = (row: WagerRecord) => this.hydrate(em, row);
-    const session: WagerSession = {
-      wallet,
-      now,
-      receiveInbox: async (identity) => {
-        InboxMessage.receive({ ...identity, receivedAt: now });
-        await em
-          .createQueryBuilder(InboxSchema)
-          .insert({
-            ...identity,
-            receivedAt: now,
-            processedAt: null,
-            transactionId: null,
-            outcome: null,
-          })
-          .onConflict()
-          .ignore()
-          .execute();
-        const row = await em.findOneOrFail(InboxSchema, {
-          consumerName: identity.consumerName,
-          messageId: identity.messageId,
-        });
-        return InboxMessage.rehydrate({
-          ...row,
-          processedAt: row.processedAt ?? undefined,
-          transactionId: row.transactionId ?? undefined,
-          outcome: row.outcome ?? undefined,
-        });
-      },
-      persistInbox: async (message) => {
-        await em.nativeUpdate(
-          InboxSchema,
-          {
-            consumerName: message.consumerName,
-            messageId: message.messageId,
-          },
-          {
-            processedAt: message.processedAt,
-            outcome: message.outcome,
-            transactionId: message.transactionId ?? null,
-          },
-        );
-      },
-      findIdentity: async (command) => {
-        const rows = await em.find(WagerSchema, {
-          $or: [
-            { idempotencyKey: command.idempotencyKey },
-            {
-              providerId: command.providerId,
-              externalTransactionId: command.externalTransactionId,
-            },
-          ],
-        });
-        return Promise.all(rows.map(hydrate));
-      },
-      reserve: async (transaction, correlationId) => {
-        const rows = await em
-          .createQueryBuilder(WagerSchema)
-          .insert(wagerToRecord(transaction, metadata(correlationId)))
-          .onConflict()
-          .ignore()
-          .returning('id')
-          .execute<{ id: string }[]>('all');
-        return rows.length === 1;
-      },
-      findReference: async (providerId, externalTransactionId) => {
-        const row = await em.findOne(WagerSchema, {
-          providerId,
-          externalTransactionId,
-        });
-        return row ? hydrate(row) : undefined;
-      },
-      isReversed: async (referenceTransactionId, kind) =>
-        (await em.count(WagerSchema, {
-          referenceTransactionId,
-          kind,
-          status: Status.Processed,
-        })) > 0,
-      persistOutcome: async (input) => {
-        if (input.entry) {
-          await em.nativeUpdate(WalletSchema, wallet.id, {
-            balance: wallet.balance.toString(),
-            version: wallet.version,
-            updatedAt: wallet.updatedAt,
-          });
-          await em.insert(LedgerSchema, ledgerToRecord(input.entry));
-        }
-        const state = wagerToRecord(input.transaction, {
-          ...metadata(input.correlationId),
-          ...(input.schedule
-            ? {
-                referenceAttempts: input.schedule.attempts,
-                nextReferenceAttemptAt: input.schedule.nextAttemptAt,
-                referenceExpiresAt: input.schedule.expiresAt,
-              }
-            : {}),
-        });
-        await em.nativeUpdate(WagerSchema, input.transaction.id, state);
-        for (const event of input.events)
-          await em.insert(
-            OutboxSchema,
-            eventToOutbox(event, input.transaction.id),
-          );
-      },
     };
-    return session;
   }
 
   findById(id: string) {
