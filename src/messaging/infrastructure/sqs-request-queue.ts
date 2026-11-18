@@ -24,15 +24,26 @@ export class SqsRequestQueue implements RequestQueue {
     private readonly sqs: SqsClientService,
     private readonly config: ConfigService,
   ) {}
-  private url(configKey: string, signal: AbortSignal) {
-    return this.sqs.queueUrl(this.config.getOrThrow<string>(configKey), signal);
+  private async prepare(
+    configKey: string,
+    timeoutMs = SQS_CALL_TIMEOUT_MS,
+    signal?: AbortSignal,
+  ) {
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const abortSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const QueueUrl = await this.sqs.queueUrl(
+      this.config.getOrThrow<string>(configKey),
+      abortSignal,
+    );
+    return { QueueUrl, abortSignal };
   }
+
   async receive(signal: AbortSignal): Promise<QueueDelivery | undefined> {
-    const abortSignal = AbortSignal.any([
+    const { QueueUrl, abortSignal } = await this.prepare(
+      'SQS_REQUEST_QUEUE_NAME',
+      LONG_POLL_SECONDS * 1000 + SQS_CALL_TIMEOUT_MS,
       signal,
-      AbortSignal.timeout(LONG_POLL_SECONDS * 1000 + SQS_CALL_TIMEOUT_MS),
-    ]);
-    const QueueUrl = await this.url('SQS_REQUEST_QUEUE_NAME', abortSignal);
+    );
     const response = await this.sqs.client.send(
       new ReceiveMessageCommand({
         QueueUrl,
@@ -60,8 +71,9 @@ export class SqsRequestQueue implements RequestQueue {
     };
   }
   async acknowledge(delivery: QueueDelivery): Promise<void> {
-    const abortSignal = AbortSignal.timeout(SQS_CALL_TIMEOUT_MS);
-    const QueueUrl = await this.url('SQS_REQUEST_QUEUE_NAME', abortSignal);
+    const { QueueUrl, abortSignal } = await this.prepare(
+      'SQS_REQUEST_QUEUE_NAME',
+    );
     await this.sqs.client.send(
       new DeleteMessageCommand({
         QueueUrl,
@@ -74,8 +86,9 @@ export class SqsRequestQueue implements RequestQueue {
     delivery: QueueDelivery,
     seconds: number,
   ): Promise<void> {
-    const abortSignal = AbortSignal.timeout(SQS_CALL_TIMEOUT_MS);
-    const QueueUrl = await this.url('SQS_REQUEST_QUEUE_NAME', abortSignal);
+    const { QueueUrl, abortSignal } = await this.prepare(
+      'SQS_REQUEST_QUEUE_NAME',
+    );
     await this.sqs.client.send(
       new ChangeMessageVisibilityCommand({
         QueueUrl,
@@ -89,8 +102,7 @@ export class SqsRequestQueue implements RequestQueue {
     delivery: QueueDelivery,
     failureCode: string,
   ): Promise<void> {
-    const abortSignal = AbortSignal.timeout(SQS_CALL_TIMEOUT_MS);
-    const QueueUrl = await this.url('SQS_DLQ_NAME', abortSignal);
+    const { QueueUrl, abortSignal } = await this.prepare('SQS_DLQ_NAME');
     const source = this.config.getOrThrow<string>('SQS_REQUEST_QUEUE_NAME');
     const deduplicationId = createHash('sha256')
       .update(`${source}:${delivery.brokerMessageId}`)
