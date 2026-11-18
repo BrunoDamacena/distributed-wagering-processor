@@ -1,5 +1,6 @@
 import { Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { CORRELATION_ID_PATTERN } from '../common/validation/request-primitives.schema.js';
 import type { Request, Response, NextFunction } from 'express';
 
 @Injectable()
@@ -9,7 +10,7 @@ export class RequestLoggingMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction): void {
     const supplied = req.header('x-correlation-id');
     const correlationId =
-      supplied && /^[a-zA-Z0-9._:-]{1,128}$/.test(supplied)
+      supplied && CORRELATION_ID_PATTERN.test(supplied)
         ? supplied
         : randomUUID();
     res.locals.correlationId = correlationId;

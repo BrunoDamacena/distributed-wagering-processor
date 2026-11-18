@@ -13,7 +13,11 @@ import {
   UsePipes,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { z } from 'zod';
+import type { z } from 'zod';
+import {
+  normalizedUuidSchema as uuid,
+  identifierSchema as externalIdentifier,
+} from '../../common/validation/request-primitives.schema.js';
 import { ProcessWagerService } from '../application/process-wager.service.js';
 import { WagerQueryService } from '../application/wager-query.service.js';
 import { wagerBodySchema } from '../application/wager-command.js';
@@ -21,12 +25,13 @@ import { WagerTransactionStatus as Status } from '../domain/wager-types.js';
 import { WagerHttpExceptionFilter } from './wager-http-exception.filter.js';
 import { correlationId } from '../../common/http/correlation-id.js';
 
-const uuid = z.uuid().transform((value) => value.toLowerCase());
-const externalIdentifier = z
-  .string()
-  .min(1)
-  .max(128)
-  .refine((value) => value.trim().length > 0);
+const httpStatusByTransactionStatus = {
+  [Status.Pending]: HttpStatus.ACCEPTED,
+  [Status.PendingReference]: HttpStatus.ACCEPTED,
+  [Status.Processed]: HttpStatus.OK,
+  [Status.Rejected]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [Status.Failed]: HttpStatus.INTERNAL_SERVER_ERROR,
+} satisfies Record<Status, HttpStatus>;
 @Controller()
 @UseFilters(WagerHttpExceptionFilter)
 @UsePipes(new StandardSchemaValidationPipe())
@@ -47,15 +52,7 @@ export class WageringController {
       { ...body, idempotencyKey },
       context,
     );
-    response.status(
-      result.status === Status.Processed
-        ? HttpStatus.OK
-        : result.status === Status.Rejected
-          ? HttpStatus.UNPROCESSABLE_ENTITY
-          : result.status === Status.Failed
-            ? HttpStatus.INTERNAL_SERVER_ERROR
-            : HttpStatus.ACCEPTED,
-    );
+    response.status(httpStatusByTransactionStatus[result.status]);
     this.logger.log({
       event: 'wager.completed',
       ...context,

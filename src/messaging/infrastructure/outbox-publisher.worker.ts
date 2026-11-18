@@ -19,6 +19,16 @@ import {
 } from '../application/outbox-policy.js';
 import { PublishOutboxService } from '../application/publish-outbox.service.js';
 
+type PublishOutcome = NonNullable<
+  Awaited<ReturnType<PublishOutboxService['execute']>>
+>['outcome'];
+
+const counterByPublishOutcome = {
+  published: CounterName.OutboxPublished,
+  retry: CounterName.OutboxRetries,
+  'lease-lost': CounterName.OutboxLeaseLost,
+} satisfies Record<PublishOutcome, CounterName>;
+
 @Injectable()
 export class OutboxPublisherWorker
   implements OnApplicationBootstrap, BeforeApplicationShutdown
@@ -46,13 +56,7 @@ export class OutboxPublisherWorker
       try {
         const result = await this.relay.execute();
         if (result) {
-          const counter =
-            result.outcome === 'published'
-              ? CounterName.OutboxPublished
-              : result.outcome === 'retry'
-                ? CounterName.OutboxRetries
-                : CounterName.OutboxLeaseLost;
-          this.metrics.increment(counter);
+          this.metrics.increment(counterByPublishOutcome[result.outcome]);
           this.logger.log({
             event: `outbox.${result.outcome}`,
             eventId: result.message.id,

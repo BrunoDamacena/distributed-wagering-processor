@@ -1,13 +1,11 @@
 import { z } from 'zod';
+import {
+  identifierSchema as identifier,
+  normalizedUuidSchema as uuid,
+} from '../../common/validation/request-primitives.schema.js';
 import { moneyInputSchema } from '../../common/validation/money-input.schema.js';
 import { WagerTransactionKind as Kind } from '../domain/wager-types.js';
 
-const identifier = z
-  .string()
-  .min(1)
-  .max(128)
-  .refine((value) => value.trim().length > 0);
-const uuid = z.uuid().transform((value) => value.toLowerCase());
 const businessFields = {
   providerId: identifier.refine(
     (value) => value !== '__internal__',

@@ -23,6 +23,14 @@ import {
 import { MessageFailureCode } from '../application/message-failure-code.js';
 import { WagerTransactionStatus } from '../../wagering/domain/wager-types.js';
 
+const counterByTransactionStatus = {
+  [WagerTransactionStatus.Pending]: CounterName.QueuePending,
+  [WagerTransactionStatus.PendingReference]: CounterName.QueuePending,
+  [WagerTransactionStatus.Processed]: CounterName.QueueProcessed,
+  [WagerTransactionStatus.Rejected]: CounterName.QueueRejected,
+  [WagerTransactionStatus.Failed]: CounterName.QueueFailed,
+} satisfies Record<WagerTransactionStatus, CounterName>;
+
 @Injectable()
 export class WagerMessageHandler {
   private readonly logger = new Logger(WagerMessageHandler.name);
@@ -105,15 +113,7 @@ export class WagerMessageHandler {
     }
     if (result.idempotentReplay)
       this.metrics.increment(CounterName.QueueDuplicates);
-    const counter =
-      result.status === WagerTransactionStatus.Processed
-        ? CounterName.QueueProcessed
-        : result.status === WagerTransactionStatus.Rejected
-          ? CounterName.QueueRejected
-          : result.status === WagerTransactionStatus.Failed
-            ? CounterName.QueueFailed
-            : CounterName.QueuePending;
-    this.metrics.increment(counter);
+    this.metrics.increment(counterByTransactionStatus[result.status]);
     // execute resolves only after the PostgreSQL commit. Ack failures leave the message retryable.
     // Keep this outside the processing catch: SQS outages must never become permanent business failures.
     await this.queue.acknowledge(delivery);

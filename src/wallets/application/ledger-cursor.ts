@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { normalizedUuidSchema } from '../../common/validation/request-primitives.schema.js';
 import { InvalidLedgerCursorException } from '../../common/exceptions/invalid-ledger-cursor.exception.js';
 
 const cursorSchema = z.strictObject({
   version: z.literal(1),
-  walletId: z.uuid().transform((value) => value.toLowerCase()),
+  walletId: normalizedUuidSchema,
   afterVersion: z.number().int().min(1).max(2147483647),
 });
 
