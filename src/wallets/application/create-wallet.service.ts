@@ -26,6 +26,7 @@ import {
 import {
   walletToRecord,
   wagerToRecord,
+  createWagerPersistenceMetadata,
   ledgerToRecord,
 } from '../../database/persistence/domain-mappers.js';
 import { eventToOutbox } from '../../database/persistence/outbox-mapper.js';
@@ -101,13 +102,10 @@ export class CreateWalletService {
         });
         await em.insert(
           WagerSchema,
-          wagerToRecord(transaction, {
-            correlationId,
-            updatedAt: at,
-            referenceAttempts: 0,
-            nextReferenceAttemptAt: null,
-            referenceExpiresAt: null,
-          }),
+          wagerToRecord(
+            transaction,
+            createWagerPersistenceMetadata(correlationId, at),
+          ),
         );
         await em.insert(LedgerSchema, ledgerToRecord(entry));
         const events: IntegrationEvent<object>[] = [

@@ -22,6 +22,7 @@ import {
   walletFromRecord,
   wagerFromRecord,
   wagerToRecord,
+  createWagerPersistenceMetadata,
   ledgerToRecord,
 } from '../../database/persistence/domain-mappers.js';
 import { eventToOutbox } from '../../database/persistence/outbox-mapper.js';
@@ -218,7 +219,12 @@ export class MikroOrmWagerStore implements WagerStore, ReferenceRetryStore {
   ): Promise<boolean> {
     const rows = await em
       .createQueryBuilder(WagerSchema)
-      .insert(wagerToRecord(transaction, this.metadata(correlationId, now)))
+      .insert(
+        wagerToRecord(
+          transaction,
+          createWagerPersistenceMetadata(correlationId, now),
+        ),
+      )
       .onConflict()
       .ignore()
       .returning('id')
@@ -267,7 +273,7 @@ export class MikroOrmWagerStore implements WagerStore, ReferenceRetryStore {
       await em.insert(LedgerSchema, ledgerToRecord(input.entry));
     }
     const state = wagerToRecord(input.transaction, {
-      ...this.metadata(input.correlationId, now),
+      ...createWagerPersistenceMetadata(input.correlationId, now),
       ...(input.schedule
         ? {
             referenceAttempts: input.schedule.attempts,
@@ -279,16 +285,6 @@ export class MikroOrmWagerStore implements WagerStore, ReferenceRetryStore {
     await em.nativeUpdate(WagerSchema, input.transaction.id, state);
     for (const event of input.events)
       await em.insert(OutboxSchema, eventToOutbox(event, input.transaction.id));
-  }
-
-  private metadata(correlationId: string, now: Date) {
-    return {
-      correlationId,
-      updatedAt: now,
-      referenceAttempts: 0,
-      nextReferenceAttemptAt: null,
-      referenceExpiresAt: null,
-    };
   }
 
   findById(id: string) {

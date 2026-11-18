@@ -56,6 +56,18 @@ export interface WagerPersistenceMetadata {
   nextReferenceAttemptAt: Date | null;
   referenceExpiresAt: Date | null;
 }
+export function createWagerPersistenceMetadata(
+  correlationId: string,
+  updatedAt: Date,
+): WagerPersistenceMetadata {
+  return {
+    correlationId,
+    updatedAt,
+    referenceAttempts: 0,
+    nextReferenceAttemptAt: null,
+    referenceExpiresAt: null,
+  };
+}
 export function wagerToRecord(
   transaction: WagerTransaction,
   metadata: WagerPersistenceMetadata,
