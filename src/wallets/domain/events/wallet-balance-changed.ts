@@ -5,9 +5,9 @@ import {
 } from '../../../shared/events/integration-event.js';
 import type { MoneyProps } from '../../../shared/domain/money.js';
 import { DomainError } from '../../../shared/domain/domain-error.js';
-import { LedgerDirection } from '../../../wagering/domain/wager-types.js';
-import { WalletLedgerEntry } from '../wallet-ledger-entry.js';
-import { Wallet } from '../wallet.js';
+import type { LedgerDirection } from '../../../wagering/domain/wager-types.js';
+import type { WalletLedgerEntry } from '../wallet-ledger-entry.js';
+import type { Wallet } from '../wallet.js';
 
 interface BalanceChangedData {
   walletId: string;

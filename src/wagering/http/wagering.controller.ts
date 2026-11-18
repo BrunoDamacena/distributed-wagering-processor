@@ -17,7 +17,6 @@ import { z } from 'zod';
 import { ProcessWagerService } from '../application/process-wager.service.js';
 import { WagerQueryService } from '../application/wager-query.service.js';
 import { wagerBodySchema } from '../application/wager-command.js';
-import type { z as Zod } from 'zod';
 import { WagerTransactionStatus as Status } from '../domain/wager-types.js';
 import { WagerHttpExceptionFilter } from './wager-http-exception.filter.js';
 import { correlationId } from '../../common/http/correlation-id.js';
@@ -39,7 +38,7 @@ export class WageringController {
   ) {}
   @Post('wagering/transactions')
   async submit(
-    @Body({ schema: wagerBodySchema }) body: Zod.infer<typeof wagerBodySchema>,
+    @Body({ schema: wagerBodySchema }) body: z.infer<typeof wagerBodySchema>,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Res({ passthrough: true }) response: Response,
   ) {

@@ -5,9 +5,9 @@ import {
 } from '../../../shared/events/integration-event.js';
 import type { MoneyProps } from '../../../shared/domain/money.js';
 import { DomainError } from '../../../shared/domain/domain-error.js';
-import { WagerTransaction } from '../wager-transaction.js';
+import type { WagerTransaction } from '../wager-transaction.js';
 import {
-  WagerTransactionKind,
+  type WagerTransactionKind,
   WagerTransactionStatus,
 } from '../wager-types.js';
 

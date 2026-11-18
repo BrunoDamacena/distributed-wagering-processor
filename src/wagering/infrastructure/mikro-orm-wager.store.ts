@@ -4,9 +4,8 @@ import type {
 } from '../application/reference-retry-store.js';
 import { InboxMessage } from '../../messaging/domain/inbox-message.js';
 import { Injectable } from '@nestjs/common';
-import { LockMode, raw } from '@mikro-orm/core';
+import { LockMode, raw, type FilterQuery } from '@mikro-orm/core';
 import { MikroORM, type EntityManager } from '@mikro-orm/postgresql';
-import type { FilterQuery } from '@mikro-orm/core';
 import {
   InboxSchema,
   WalletSchema,
@@ -25,7 +24,7 @@ import {
 import { eventToOutbox } from '../../database/persistence/outbox-mapper.js';
 import { classifyDatabaseError } from '../../database/database-error.js';
 import { DomainError } from '../../shared/domain/domain-error.js';
-import { WagerTransaction } from '../domain/wager-transaction.js';
+import type { WagerTransaction } from '../domain/wager-transaction.js';
 import { WagerTransactionStatus as Status } from '../domain/wager-types.js';
 import type { WagerStore, WagerSession } from '../application/wager-store.js';
 import {

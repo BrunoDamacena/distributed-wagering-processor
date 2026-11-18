@@ -3,7 +3,7 @@ import {
   type EventContext,
 } from '../../../shared/events/integration-event.js';
 import { InvalidTransactionStateError } from '../../../shared/domain/domain-error.js';
-import { WagerTransaction } from '../wager-transaction.js';
+import type { WagerTransaction } from '../wager-transaction.js';
 import { WagerTransactionStatus as Status } from '../wager-types.js';
 
 interface PendingReferenceData {

@@ -1,13 +1,17 @@
+function enabledFlag(
+  env: Record<string, string | undefined>,
+  name: string,
+): boolean {
+  const value = env[name] ?? 'true';
+  if (value !== 'true' && value !== 'false')
+    throw new Error(`${name} must be true or false`);
+  return value === 'true';
+}
+
 export function validateEnvironment(env: Record<string, string | undefined>) {
-  const consumerEnabled = env.SQS_CONSUMER_ENABLED ?? 'true';
-  if (!['true', 'false'].includes(consumerEnabled))
-    throw new Error('SQS_CONSUMER_ENABLED must be true or false');
-  const publisherEnabled = env.OUTBOX_PUBLISHER_ENABLED ?? 'true';
-  if (!['true', 'false'].includes(publisherEnabled))
-    throw new Error('OUTBOX_PUBLISHER_ENABLED must be true or false');
-  const referenceEnabled = env.REFERENCE_RETRY_ENABLED ?? 'true';
-  if (!['true', 'false'].includes(referenceEnabled))
-    throw new Error('REFERENCE_RETRY_ENABLED must be true or false');
+  const consumerEnabled = enabledFlag(env, 'SQS_CONSUMER_ENABLED');
+  const publisherEnabled = enabledFlag(env, 'OUTBOX_PUBLISHER_ENABLED');
+  const referenceEnabled = enabledFlag(env, 'REFERENCE_RETRY_ENABLED');
   const port = String(env.PORT ?? '3000');
   if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535');
@@ -55,9 +59,9 @@ export function validateEnvironment(env: Record<string, string | undefined>) {
     ...defaults,
     ...env,
     NODE_ENV: nodeEnv,
-    SQS_CONSUMER_ENABLED: consumerEnabled === 'true',
-    OUTBOX_PUBLISHER_ENABLED: publisherEnabled === 'true',
-    REFERENCE_RETRY_ENABLED: referenceEnabled === 'true',
+    SQS_CONSUMER_ENABLED: consumerEnabled,
+    OUTBOX_PUBLISHER_ENABLED: publisherEnabled,
+    REFERENCE_RETRY_ENABLED: referenceEnabled,
     PORT: Number(port),
     DATABASE_URL: databaseUrl,
   };
