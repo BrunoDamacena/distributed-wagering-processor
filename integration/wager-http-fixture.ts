@@ -1,3 +1,4 @@
+import { MetricsModule } from '../src/observability/metrics.module.js';
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import { ConfigModule } from '@nestjs/config';
@@ -16,6 +17,7 @@ export async function wagerHttpApplication(orm: MikroORM) {
         load: [() => ({ AUTH_TOKEN: 'test-token' })],
       }),
       AuthModule,
+      MetricsModule,
     ],
     controllers: [WageringController],
     providers: [...wageringProviders, { provide: MikroORM, useValue: orm }],

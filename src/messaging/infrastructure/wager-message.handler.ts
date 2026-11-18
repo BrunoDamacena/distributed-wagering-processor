@@ -122,6 +122,7 @@ export class WagerMessageHandler {
       ...context,
       transactionId: result.transactionId,
       status: result.status,
+      failureCode: result.failureCode,
       idempotentReplay: result.idempotentReplay,
     });
   }

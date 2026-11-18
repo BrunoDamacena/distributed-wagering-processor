@@ -1,6 +1,12 @@
+import { WagerMetrics } from './wager-metrics.js';
+import type {
+  WagerTelemetry,
+  WagerObservation,
+} from '../wagering/application/wager-telemetry.js';
 import { Injectable } from '@nestjs/common';
 
 export enum CounterName {
+  WalletOpeningProcessed = 'wallet_opening_transactions_total',
   ReferenceAttempts = 'reference_retry_attempts_total',
   ReferenceProcessed = 'reference_retry_processed_total',
   ReferenceRejected = 'reference_retry_rejected_total',
@@ -25,6 +31,8 @@ export enum CounterName {
   ReconciliationDiscrepancies = 'wallet_reconciliation_discrepancies_total',
 }
 const descriptions: Record<CounterName, string> = {
+  [CounterName.WalletOpeningProcessed]:
+    'Observed committed internal OPENING transactions from wallet creation.',
   [CounterName.ReferenceAttempts]: 'Committed reference reprocessing attempts.',
   [CounterName.ReferenceProcessed]:
     'Pending references resolved to processed transactions.',
@@ -79,7 +87,11 @@ const gaugeDescriptions: Record<GaugeName, string> = {
 
 /** Per-process, low-cardinality counters; scrape every replica and aggregate externally. */
 @Injectable()
-export class MetricsService {
+export class MetricsService implements WagerTelemetry {
+  private readonly wagerMetrics = new WagerMetrics();
+  observeWager(observation: WagerObservation): void {
+    this.wagerMetrics.observe(observation);
+  }
   private readonly counters = new Map<CounterName, bigint>();
   private readonly gauges = new Map<GaugeName, number>();
   setGauge(name: GaugeName, value: number): void {
@@ -103,7 +115,8 @@ export class MetricsService {
           (name) =>
             `# HELP ${name} ${gaugeDescriptions[name]}\n# TYPE ${name} gauge\n${name} ${this.gauges.get(name) ?? 0}\n`,
         )
-        .join('')
+        .join('') +
+      this.wagerMetrics.render()
     );
   }
 }

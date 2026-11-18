@@ -64,6 +64,7 @@ export class WageringController {
       providerId: body.providerId,
       walletId: body.walletId,
       status: result.status,
+      failureCode: result.failureCode,
       idempotentReplay: result.idempotentReplay,
     });
     return result;

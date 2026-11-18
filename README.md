@@ -71,7 +71,7 @@ This retains PostgreSQL data. `docker compose down -v` deliberately deletes loca
 
 - Authentication is explicitly deferred. `AuthModule` enforces a dummy shared bearer token; it does not verify provider identity. The provider identity port remains available for external IdP integration.
 - Final acceptance/delivery checks and the versioned architecture write-up remain outstanding.
-- HTTP-wide business/latency metrics and lock-conflict metrics remain pending. Queue, reconciliation and outbox metrics plus worker drain are implemented.
+- Metrics are per-process observations, not the financial audit record. Final manual acceptance, code review and delivery documentation remain outstanding.
 - Compose credentials and loopback bindings are intended for local evaluation.
 
 ## Dummy authentication
@@ -292,7 +292,7 @@ Errors: 400 malformed wallet UUID, 401 invalid authentication, 404 wallet missin
 curl -H 'Authorization: Bearer local-dev-token' http://localhost:3000/metrics
 ```
 
-The protected endpoint returns Prometheus text counters: `wallet_reconciliation_checks_total` and `wallet_reconciliation_discrepancies_total`. Each completed check increments the first; a mismatch also increments the second. Failed requests are excluded. Counters are per process, reset on restart, and must be scraped from every replica and aggregated externally. They are observability data, not financial or idempotency state. Outbox and SQS delivery metrics are available; remaining HTTP-wide business/latency and lock metrics are pending.
+The protected endpoint returns Prometheus text counters: `wallet_reconciliation_checks_total` and `wallet_reconciliation_discrepancies_total`. Each completed check increments the first; a mismatch also increments the second. Failed requests are excluded. Counters are per process, reset on restart, and must be scraped from every replica and aggregated externally. They are observability data, not financial or idempotency state. Shared HTTP/SQS/reference attempt, outcome, duplicate, latency and database-conflict metrics are available alongside the existing worker metrics.
 
 
 ## Process requests through SQS
@@ -322,7 +322,7 @@ Processed operations, business rejections and durable pending-reference outcomes
 
 Each delivery starts with 60 seconds visibility, extended every 20 seconds while active. Shutdown cancels polling and drains known active work before database/SQS clients close; a delivery returned during shutdown is released. If a cancelled receive or lost network response hides a message without returning its receipt handle, recovery waits for visibility expiry. A force-killed process also recovers through visibility and the durable inbox/operation keys.
 
-`GET /metrics` now includes `sqs_requests_*` counters for deliveries, duplicates, scheduled retries, confirmed application DLQ sends and outcome statuses. These count delivery attempts, including replays, and remain per process. Broker-managed redrives are not included in the application DLQ-send counter. The remaining processing-latency, lock and outbox metrics are still pending. Logs omit message bodies, receipt handles and raw SDK/database errors.
+`GET /metrics` now includes `sqs_requests_*` counters for deliveries, duplicates, scheduled retries, confirmed application DLQ sends and outcome statuses. These count delivery attempts, including replays, and remain per process. Broker-managed redrives are not included in the application DLQ-send counter. Shared wagering latency and database-conflict metrics, plus outbox backlog/publication metrics, are available below. Logs omit message bodies, receipt handles and raw SDK/database errors.
 
 Outbox events are published automatically by the relay described below. Pending references are retried automatically by the worker described below.
 
@@ -385,3 +385,40 @@ docker compose exec postgres psql -U wagering -d wagering -c \
 ```
 
 Terminal transitions clear next_reference_attempt_at while retaining expiry and attempts for audit. After restart, workers select the same durable rows; a failed database/outbox write rolls back financial effects and schedule together. Shutdown stops polling and drains active transactions. Metrics include `reference_retry_attempts_total`, `reference_retry_processed_total`, `reference_retry_rejected_total`, `reference_retry_expired_total` and `reference_retry_failures_total`; they are per-process counters, with attempts counted after commit. Failed/rolled-back work is counted separately.
+
+
+## Wager processing observability
+
+The existing protected `GET /metrics` endpoint exposes Prometheus text. No new dependency, migration, collector or dashboard is introduced. Rebuild the API to load the instrumentation; apply any migrations already pending from previous slices using the rollout instructions above.
+
+Application use cases report through a small `WagerTelemetry` interface. Production Nest providers inject the shared metrics adapter; standalone constructors default to a no-op. Observation runs after the transaction settles, and telemetry failures cannot turn a committed operation into an API failure or replace the original error. Logs now also include rejection failureCode and the reference worker's validated providerId. No IDs, amounts, raw error strings or tokens become metric labels.
+
+| Metric | Meaning |
+| --- | --- |
+| `wager_processing_attempts_total{ingress,outcome}` | Calls entering shared processing, including replays, conflicts and failures. Successful idle reference polls are excluded; reference selection failures still count. |
+| `wager_operations_accepted_total{ingress}` | Observed newly committed external operations. Replays and reference reprocessing do not increment it. |
+| `wager_outcome_transitions_total{ingress,status}` | Observed committed status transitions. Initial PENDING_REFERENCE and later PROCESSED/REJECTED are two transitions of the same operation, not two operations. Still-waiting retries and replays add none. |
+| `wager_duplicates_total{ingress}` | Attempts returning an existing operation result; status may have advanced since pending acceptance. |
+| `wager_identity_conflicts_total{ingress}` | Operation-key or inbox-payload identity conflicts, with no new financial outcome. |
+| `wager_processing_duration_seconds{ingress}` | Histogram of shared use-case duration, including command validation, database wait, commit and failures. |
+| `wager_database_conflicts_total{ingress,category}` | Selected PostgreSQL failures, grouped into a fixed category set. |
+| `wallet_opening_transactions_total` | Observed committed internal OPENING transactions from positive wallet creation; zero opening/duplicate creation do not increment it. |
+
+Ingress is `http`, `sqs` or `reference`. Attempt outcomes are `processed`, `rejected`, `pending`, `replay`, `conflict`, `invalid`, `unavailable` or `error` (the latter includes other failures such as a missing wallet). Status labels use the domain status enum. Labels and zero-valued series are fixed and bounded.
+
+Duration buckets are 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5 and 10 seconds, plus +Inf. Buckets are cumulative, with `_sum`/`_count`. This is processing duration, not time spent waiting in SQS, the 15-minute reference wait or outbound publication time. Auth failures, HTTP body-pipe validation failures and malformed SQS envelopes rejected before the shared use case are excluded; middleware logs and queue-receive/DLQ counters cover those boundaries. Invalid commands that do reach the use case are measured.
+
+Database categories: `deadlock` (40P01), `lock_unavailable` (55P03, including lock timeout/NOWAIT), `serialization` (40001) and `query_cancelled` (57014). Query cancellation is not proof that a lock timed out. Pool acquisition/connection failures remain unavailable attempts and do not falsely increment a lock category. Unknown SQLSTATE/domain codes are never exported as labels. These metrics cover the shared wager/reference database path, not every database call in the application.
+
+All counters/histograms reset on restart and must be scraped from every process. Use rates/increases before aggregating counters. A crash after commit but before observation, or a lost commit acknowledgement, can undercount confirmed outcomes; database transaction/ledger/outbox records remain authoritative. Do not sum legacy delivery counters with shared attempt/transition counters: they measure different boundaries. Existing outbox gauges describe shared database state and should not be summed across replicas. Application DLQ-send counters still cannot count broker-managed redrives.
+
+Example queries after configuring an authenticated scraper:
+
+```promql
+sum by (ingress, outcome) (rate(wager_processing_attempts_total[5m]))
+sum by (status) (increase(wager_outcome_transitions_total[5m]))
+histogram_quantile(0.95, sum by (ingress, le) (rate(wager_processing_duration_seconds_bucket[5m])))
+sum by (category) (increase(wager_database_conflicts_total[5m]))
+```
+
+Unit checks cover histogram boundaries/cumulative counts, bounded SQLSTATE labels, idle polling and telemetry-failure isolation. Real PostgreSQL/LocalStack checks cover HTTP/SQS cross-ingress replay, waiting versus resolved references, rollback, connection refusal, lock timeout, deadlock and internal opening counts. The failure probes use only disposable schemas/queues.

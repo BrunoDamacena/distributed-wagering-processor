@@ -1,3 +1,9 @@
+import {
+  measureWager,
+  WagerIngress,
+  NO_WAGER_TELEMETRY,
+  type WagerTelemetry,
+} from './wager-telemetry.js';
 import { applyWager } from './apply-wager.js';
 import type { WagerStore } from './wager-store.js';
 import {
@@ -17,9 +23,26 @@ import { wagerResult } from './wager-result.js';
 
 /** No HTTP/ORM dependencies: both HTTP and SQS can invoke the same financial operation. */
 export class ProcessWagerService {
-  constructor(private readonly store: WagerStore) {}
+  constructor(
+    private readonly store: WagerStore,
+    private readonly telemetry: WagerTelemetry = NO_WAGER_TELEMETRY,
+  ) {}
 
-  async execute(
+  execute(
+    rawCommand: unknown,
+    context: {
+      correlationId: string;
+      delivery?: { consumerName: string; messageId: string };
+    },
+  ) {
+    return measureWager(
+      this.telemetry,
+      context.delivery ? WagerIngress.Sqs : WagerIngress.Http,
+      () => this.process(rawCommand, context),
+    );
+  }
+
+  private async process(
     rawCommand: unknown,
     context: {
       correlationId: string;

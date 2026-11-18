@@ -1,3 +1,7 @@
+import {
+  WAGER_TELEMETRY,
+  type WagerTelemetry,
+} from './application/wager-telemetry.js';
 import { RetryReferenceService } from './application/retry-reference.service.js';
 import {
   REFERENCE_RETRY_STORE,
@@ -15,15 +19,16 @@ export const wageringProviders: Provider[] = [
   { provide: REFERENCE_RETRY_STORE, useExisting: MikroOrmWagerStore },
   {
     provide: RetryReferenceService,
-    useFactory: (store: ReferenceRetryStore) =>
-      new RetryReferenceService(store),
-    inject: [REFERENCE_RETRY_STORE],
+    useFactory: (store: ReferenceRetryStore, telemetry: WagerTelemetry) =>
+      new RetryReferenceService(store, telemetry),
+    inject: [REFERENCE_RETRY_STORE, WAGER_TELEMETRY],
   },
   { provide: WAGER_STORE, useExisting: MikroOrmWagerStore },
   {
     provide: ProcessWagerService,
-    useFactory: (store: WagerStore) => new ProcessWagerService(store),
-    inject: [WAGER_STORE],
+    useFactory: (store: WagerStore, telemetry: WagerTelemetry) =>
+      new ProcessWagerService(store, telemetry),
+    inject: [WAGER_STORE, WAGER_TELEMETRY],
   },
   {
     provide: WagerQueryService,

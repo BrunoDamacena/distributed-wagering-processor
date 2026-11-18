@@ -1,3 +1,7 @@
+import {
+  MetricsService,
+  CounterName,
+} from '../../observability/metrics.service.js';
 import { InvalidInitialBalanceException } from '../../common/exceptions/invalid-initial-balance.exception.js';
 import { WalletAlreadyExistsException } from '../../common/exceptions/wallet-already-exists.exception.js';
 import { InfrastructureUnavailableException } from '../../common/exceptions/infrastructure-unavailable.exception.js';
@@ -32,7 +36,10 @@ import { hashCanonicalPayload } from '../../shared/domain/canonical-payload.js';
 @Injectable()
 export class CreateWalletService {
   private readonly logger = new Logger(CreateWalletService.name);
-  constructor(private readonly orm: MikroORM) {}
+  constructor(
+    private readonly orm: MikroORM,
+    private readonly metrics: MetricsService,
+  ) {}
 
   async execute(
     input: { playerId: string; initialBalance: MoneyProps },
@@ -136,6 +143,13 @@ export class CreateWalletService {
           'Wallet creation is temporarily unavailable',
         );
       throw new FinancialPersistenceException('Wallet creation failed');
+    }
+    if (initialBalance.isPositive()) {
+      try {
+        this.metrics.increment(CounterName.WalletOpeningProcessed);
+      } catch {
+        /* A metric failure cannot turn a committed wallet into an API failure. */
+      }
     }
     this.logger.log({
       event: 'wallet.created',

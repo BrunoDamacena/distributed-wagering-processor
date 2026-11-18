@@ -57,6 +57,7 @@ export class ReferenceRetryWorker
             correlationId: result.correlationId,
             transactionId: result.transactionId,
             walletId: result.walletId,
+            providerId: result.providerId,
             status: result.status,
             failureCode: result.failureCode,
             attempts: result.attempts,
