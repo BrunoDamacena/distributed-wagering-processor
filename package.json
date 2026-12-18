@@ -4,7 +4,7 @@
   "description": "Distributed wagering processor — modular monolith",
   "author": "Bruno Damacena",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

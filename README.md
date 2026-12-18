@@ -127,3 +127,7 @@ This is a portfolio project, not a production deployment.
 - **One currency.** Only BRL is accepted.
 - **No downstream consumer.** Delivery of events is at least once, so subscribers must deduplicate by `eventId`.
 - **Local credentials only.** Compose uses development passwords, binds to loopback and runs the application as the table owner.
+
+## License
+
+[MIT](LICENSE)
