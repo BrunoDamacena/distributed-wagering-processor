@@ -61,6 +61,4 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Compiled Bun test suite
 /.test-build
 
-# doc files
-docs
 
